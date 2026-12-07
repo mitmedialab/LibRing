@@ -12,7 +12,7 @@ With this firmware, the ring streams its sensors over Bluetooth Low Energy (BLE)
 
 ## Live demos
 
-**[mitmedialab.github.io/LibRing](https://mitmedialab.github.io/LibRing/)**: open a demo, click Connect and choose your ring (`LibRing_XX`). The heart-rate page needs firmware with PPG support (newer than v0.2).
+**[mitmedialab.github.io/LibRing](https://mitmedialab.github.io/LibRing/)**: open a demo, click Connect and choose your ring (`LibRing_SR08_XXX`, or `LibRing_XX` on older firmware). The heart-rate page needs firmware with PPG support (newer than v0.2).
 
 | Demo | What it does |
 |---|---|
@@ -36,18 +36,19 @@ Open the **[Firmware Updater](https://mitmedialab.github.io/LibRing/flasher/)** 
    - `LibRing_xxxxxxx_0x17_older_rings.bin` for older SR08 rings
 
    Not sure? Try `0x4C` first: a stock ring rejects the wrong one ("invalid image header") without harm, then use the other. Rings already running LibRing accept both.
-2. Install the Renesas [SUOTA app](https://play.google.com/store/apps/details?id=com.dialog.suota), close the ring's vendor app, and select the ring (`SR08` for a stock ring, `LibRing_XX` after the first update).
+2. Install the Renesas [SUOTA app](https://play.google.com/store/apps/details?id=com.dialog.suota), close the ring's vendor app, and select the ring (`SR08` for a stock ring, `LibRing_SR08_XXX` after the first update).
 3. Choose the downloaded `.bin`, discard the 1st error/warning, and the **default settings are normally OK** ([screenshot](./docs/OTA_Settings_for_apk.jpg)): block size `240`, image bank `OLDEST`, memory type `SPI`, MISO `P0_5`, MOSI `P0_6`, CS `P0_3`, SCK `P0_0`.
-4. Tap **Send to device** (~1 min): the ring restarts as `LibRing_XX`, ready for the demos.
+4. Tap **Send to device** (~1 min): the ring restarts as `LibRing_SR08_XXX`, ready for the demos.
 
 To build the firmware yourself or flash many rings from a computer, see [Firmware](#firmware-custom-flashed-over-the-air).
 
 ## Using the ring
 
-- **Display**: by default, a "fluid" that flows with the ring's tilt. Hold the touch sensor for 3 s to switch to the ring ID (the 2 hex digits of its name), hold again to turn the display off, again to go back to the fluid. Holding for 10 s resets the ring.
+- **Display**: by default, a "fluid" that flows with the ring's tilt. Hold the touch sensor for 3 s to switch to the ring ID (the 3 hex digits of its name), hold again to turn the display off, again to go back to the fluid. Holding for 10 s resets the ring.
 - **Indicators**: the red heart is lit while an app uses the heart-rate sensor, the green steps while an app streams the accelerometer.
 - **Charging**: dim red heart while charging, dim green once the battery is nearly full (also with the display off).
-- **Name**: each ring advertises as `LibRing_XX`, XX = the last byte of its BLE address (shown by the "ring ID" display mode).
+- **Name**: each ring advertises as `LibRing_SR08_XXX`, XXX = the last 3 hex digits of its BLE address (e.g. `48:23:35:A2:01:57` → `LibRing_SR08_157`, shown by the "ring ID" display mode). Older firmware: `LibRing_XX`, XX = the last byte. SY01 rings: `LibRing_SY01_XXX`.
+- **Advertising**: the name and the SUOTA service in the advertising data; the firmware version and the battery (manufacturer data, company ID 0xFFFF) in the scan response (active scans only).
 
 ## Web apps (development)
 
@@ -101,7 +102,7 @@ Flash it from the computer over BLE (Linux or macOS, needs `pip install bleak`):
 ```sh
 make scan                                       # nearby rings, strongest signal first, with their firmware
 make flash                                      # build, then flash the nearest ring
-make flash LibRing_C7 LibRing_72                # these rings, by name
+make flash LibRing_SR08_157 SR08_E0E LibRing_C7 # these rings, by name (LibRing_C7: older firmware)
 make flash FLASH_ARGS="--address 48:23:35:F4:00:10"
 make flash_all                                  # every ring in range, one after the other
 make flash_all FLASH_ARGS="--min-rssi -60"      # only the rings close to the computer
