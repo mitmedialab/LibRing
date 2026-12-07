@@ -165,15 +165,16 @@ output.bin: $(OUTDIR)/$(TARGET).bin
 
 # Flash over BLE from this computer (pip install bleak), see Eclipse/suota_flash.py --help.
 # e.g. make flash                          nearest ring
-#      make flash LibRing_C7 LibRing_72    these rings (by name, also with scan / images)
+#      make flash LibRing_SR08_157 SR08_E0E LibRing_C7    these rings (by name, also
+#                                          with scan / images; LibRing_C7: older firmware)
 #      make flash FLASH_ARGS="--address 48:23:35:A2:01:57"
 #      make scan
 flash: output.bin
 	python3 Eclipse/suota_flash.py output.bin $(RING_ARGS) $(FLASH_ARGS)
 
-# Ring names given as goals (make flash LibRing_C7) -> suota_flash.py --ring LibRing_C7;
-# the names themselves are no-op goals
-RING_GOALS := $(filter LibRing_% libring_% LIBRING_%,$(MAKECMDGOALS))
+# Ring names given as goals (make flash LibRing_SR08_157) -> suota_flash.py --ring
+# LibRing_SR08_157; the names themselves are no-op goals
+RING_GOALS := $(filter LibRing_% libring_% LIBRING_% SR08_% sr08_% SY01_% sy01_%,$(MAKECMDGOALS))
 RING_ARGS  := $(addprefix --ring ,$(RING_GOALS))
 ifneq ($(RING_GOALS),)
 .PHONY: $(RING_GOALS)

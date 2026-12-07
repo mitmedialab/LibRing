@@ -8,7 +8,7 @@ Requires: pip install bleak
   suota_flash.py output.bin --name LibRing       only rings named *LibRing* (custom firmware)
   suota_flash.py output.bin --min-rssi -55       only rings close to the computer
   suota_flash.py output.bin --address AA:BB:...  one specific ring
-  suota_flash.py output.bin --ring C7 --ring 72  the rings named LibRing_C7 and LibRing_72
+  suota_flash.py output.bin --ring 157 --ring C7 the rings named LibRing_SR08_157 and LibRing_C7
   suota_flash.py output.bin --all                every matching ring, one after the other
 
 Rings running the stock firmware advertise their product ID (manufacturer data containing
@@ -29,7 +29,7 @@ macOS: CoreBluetooth hides BLE addresses (each ring shows as a UUID, which --add
 also accepts), so the ring's address can't be kept: the image keeps the default one and
 the firmware derives an address from the flash unique ID (48:23:35:XX:YY:ZZ), as with a
 plain output.bin in the Android app. A ring that had its factory address gets a new one
-(and a new LibRing_XX name). --set-address still gives a ring a specific address.
+(and a new LibRing_SR08_XXX name). --set-address still gives a ring a specific address.
 The terminal app needs the Bluetooth permission (System Settings > Privacy & Security >
 Bluetooth, asked at the first scan): Terminal or iTerm work, a terminal embedded in an
 app without it (some IDEs) gets the script killed by macOS (abort, exit code 134).
@@ -114,7 +114,8 @@ def with_bd_address(image, address):
     return bytes(out)
 
 
-# Our firmware's manufacturer data (src/firmware_version.c): company ID 0xFFFF, commit
+# Our firmware's manufacturer data (src/firmware_version.c, in the scan response since the
+# LibRing_SR08_XXX names: BleakScanner's active scan merges it): company ID 0xFFFF, commit
 # hash (4 bytes, big-endian), flags (bit 0: uncommitted changes, bit 1: unknown, bit 2:
 # charging), then (firmware of 2026-11-11 or later) battery reading - 200 (0: not yet),
 # and (later builds) the battery percentage estimated by the ring (it learns its range)
@@ -184,27 +185,43 @@ def looks_like_ring(dev, adv):
             or (dev.name or adv.local_name) in ("LibRing", "TEST"))  # TEST: before the rename
 
 
-def ring_name(name):
-    """--ring value -> advertised name, upper case: 'c7' or 'LibRing_C7' -> 'LIBRING_C7'."""
+def ring_key(name):
+    """Ring name or --ring value -> upper case without "LibRing_":
+    'LibRing_SR08_157' or 'sr08_157' -> 'SR08_157', 'c7' or 'LibRing_C7' -> 'C7'."""
     name = name.upper()
-    return name if name.startswith("LIBRING_") else "LIBRING_" + name
+    return name[8:] if name.startswith("LIBRING_") else name
+
+
+def ring_matches(wanted, name):
+    """Advertised name is the --ring key wanted: exactly, or by its 3 digits alone
+    ('157' -> LibRing_SR08_157 or LibRing_SY01_157)."""
+    key = ring_key(name)
+    return key == wanted or (len(wanted) == 3 and re.fullmatch(r"[A-Z0-9]{4}_" + re.escape(wanted), key) is not None)
+
+
+def wanted_text(wanted):
+    return "LibRing_*_" + wanted if len(wanted) == 3 else "LibRing_" + wanted
+
+
+def is_sy01(name):
+    """SY01 ring (LibRing_SY01_XXX): PixArt OTA, not SUOTA (see SY01/ in the repository)."""
+    return ring_key(name or "").startswith("SY01_")
 
 
 async def scan(args):
     found = {}
     seen = asyncio.Event()
-    wanted = {ring_name(r) for r in args.ring or ()}
-    seen_names = set()
+    wanted = {ring_key(r) for r in args.ring or ()}
+    seen_keys = set()
 
     def on_adv(dev, adv):
         found[dev.address] = (dev, adv)
         if args.address and dev.address.upper() == args.address.upper():
             seen.set()
-        name = (adv.local_name or dev.name or "").upper()
-        if name in wanted:
-            seen_names.add(name)
-            if seen_names == wanted:
-                seen.set()
+        name = adv.local_name or dev.name or ""
+        seen_keys.update(w for w in wanted if ring_matches(w, name))
+        if wanted and seen_keys == wanted:
+            seen.set()
 
     async with BleakScanner(on_adv):
         if args.address or wanted:
@@ -224,7 +241,7 @@ async def scan(args):
             continue
         if args.name and args.name.lower() not in name.lower():
             continue
-        if wanted and name.upper() not in wanted:
+        if wanted and not any(ring_matches(w, name) for w in wanted):
             continue
         if not args.address and not args.name and not looks_like_ring(dev, adv):
             continue
@@ -241,11 +258,11 @@ async def scan(args):
 
 def print_rings(rings):
     width = max(17, *(len(r[1].address) for r in rings))  # macOS: 36-character UUIDs
-    print(f"{'address':{width}s}  {'rssi':>4s}  {'name':12s}  {'product ID':10s}  {'firmware':16s}  battery")
+    print(f"{'address':{width}s}  {'rssi':>4s}  {'name':16s}  {'product ID':10s}  {'firmware':16s}  battery")
     for rssi, dev, name, pid, version in rings:
         pid_str = f"0x{pid:02X}" if pid is not None else "-"
         fw = f"commit {version}" if version else ("stock" if pid is not None else "-")
-        print(f"{dev.address:{width}s}  {rssi:4d}  {name:12s}  {pid_str:10s}  {fw:16s}  "
+        print(f"{dev.address:{width}s}  {rssi:4d}  {name:16s}  {pid_str:10s}  {fw:16s}  "
               f"{battery_by_address.get(dev.address) or '-'}")
 
 
@@ -332,8 +349,8 @@ async def main():
     parser.add_argument("--name", help="advertised name contains this (case-insensitive)")
     parser.add_argument("--address", help="BLE address of one ring")
     parser.add_argument("--ring", action="append", metavar="NAME",
-                        help="ring named exactly NAME, e.g. LibRing_C7 or C7 (repeat for several; "
-                             "flashes all of them)")
+                        help="ring named exactly NAME, e.g. LibRing_SR08_157, SR08_157 or 157, "
+                             "LibRing_C7 or C7 (older firmware) (repeat for several; flashes all of them)")
     parser.add_argument("--min-rssi", type=int, default=-100, help="ignore rings with a weaker signal (e.g. -55)")
     parser.add_argument("--product-id", type=lambda x: int(x, 16), help="only stock rings advertising this ID (hex)")
     parser.add_argument("--all", action="store_true", help="flash every matching ring instead of the nearest one")
@@ -376,20 +393,27 @@ async def main():
     if args.address:
         print(f"Looking for {args.address} (up to {args.scan_time:g} s)...")
     elif args.ring:
-        names = sorted({ring_name(r) for r in args.ring})
-        print(f"Looking for {', '.join('LibRing_' + n[8:] for n in names)} (up to {args.scan_time:g} s)...")
+        names = sorted({ring_key(r) for r in args.ring})
+        print(f"Looking for {', '.join(map(wanted_text, names))} (up to {args.scan_time:g} s)...")
     else:
         print(f"Scanning for {args.scan_time:g} s...")
     rings = await scan(args)
-    missing = sorted({ring_name(r) for r in args.ring or ()} - {r[2].upper() for r in rings})
+    missing = sorted(w for w in {ring_key(r) for r in args.ring or ()}
+                     if not any(ring_matches(w, r[2]) for r in rings))
     if missing:
-        print(f"Not found: {', '.join('LibRing_' + n[8:] for n in missing)}")
+        print(f"Not found: {', '.join(map(wanted_text, missing))}")
     if not rings:
         sys.exit("No matching ring found (is it advertising, i.e. not connected to another app?)")
     print_rings(rings)
     if args.scan:
         return
 
+    sy01 = [r[2] for r in rings if is_sy01(r[2])]
+    if sy01:
+        print(f"\nSkipped: {', '.join(sy01)} (SY01: PixArt OTA, not SUOTA, see SY01/ in the repository)")
+        rings = [r for r in rings if not is_sy01(r[2])]
+        if not rings:
+            sys.exit("No ring to flash")
     targets = rings if args.all or args.ring else rings[:1]
     if args.set_address and len(targets) > 1:
         sys.exit("--set-address needs a single ring (don't use it with --all)")
