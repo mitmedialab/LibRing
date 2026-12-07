@@ -131,7 +131,7 @@ static bool suota_active = false;
 // fluid -> ring ID -> off -> fluid...
 typedef enum {
     DISPLAY_FLUID,   // fluid simulation (at boot)
-    DISPLAY_RING_ID, // the 2 hex digits of the ring name (LibRing_XX)
+    DISPLAY_RING_ID, // the 3 hex digits of the ring name (LibRing_SR08_XXX)
     DISPLAY_OFF,     // LEDs off, everything else runs (BLE, accelerometer)
 } display_mode_t;
 static display_mode_t display_mode = DISPLAY_FLUID;
@@ -143,7 +143,7 @@ static bool display_started = false;
 static bool display_off_keeps_awake = false;
 
 // Ring ID shown by DISPLAY_RING_ID, the same as in the BLE name (see ring_id())
-static uint8_t g_ring_id = 0;
+static uint16_t g_ring_id = 0;
 
 #define LONG_PRESS_TIME  300 // 3 s (10 ms units): change the display mode
 #define RESET_PRESS_TIME 700 // 7 s more (10 s in total): reset the ring
@@ -154,10 +154,11 @@ static bool display_wanted(void)
     return display_started && !suota_active && display_mode != DISPLAY_OFF;
 }
 
-// The 2 hex digits on the 2 rightmost digits (LED_Buffer[0] is the leftmost)
+// The 3 hex digits on the 3 rightmost digits (LED_Buffer[0] is the leftmost)
 static void show_ring_id(void)
 {
     memset(LED_Buffer, 0x00, sizeof(LED_Buffer));
+    LED_Buffer[2] = LED_hex_digit(g_ring_id >> 8);
     LED_Buffer[3] = LED_hex_digit(g_ring_id >> 4);
     LED_Buffer[4] = LED_hex_digit(g_ring_id);
 }
@@ -692,8 +693,8 @@ static void ppg_poll(void) {
 // = 4.15 V, then a LiPo curve. While charging: at most 99 % until the plateau.
 // Battery characteristic (8 bytes): reading (big-endian), charging, 0x02 (this format),
 // percentage, full_reading - 200, charge_offset, learned (bit 0: offset, bit 1: full).
-// Advertising data: user_adv_data[12] bit 2 = charging, bits 3-4 = learned (as above),
-// [13] = reading - 200, [14] = %.
+// Scan response (manufacturer data): user_scan_rsp_data[8] bit 2 = charging, bits 3-4 =
+// learned (as above), [9] = reading - 200, [10] = %.
 static bool charge_full;                // charge plateau reached (update_charging())
 static uint16_t full_reading = 323;
 static uint8_t charge_offset = 20;      // ring C7: 311 off the charger, 331 on it
@@ -775,22 +776,24 @@ static void update_battery(void)
 #endif
     uint8_t level = adc <= 200 ? 1 : adc >= 455 ? 255 : (uint8_t)(adc - 200);
     // flags: bit 2 charging, bits 3-4 charging offset / full reading learned
-    uint8_t flags = (user_adv_data[12] & ~0x1C) | (charging ? 0x04 : 0x00) | (uint8_t)(battery_learned << 3);
-    if (level == user_adv_data[13] && flags == user_adv_data[12] && pct == user_adv_data[14]) {
+    uint8_t *mfr = user_scan_rsp_data;
+    uint8_t flags = (mfr[8] & ~0x1C) | (charging ? 0x04 : 0x00) | (uint8_t)(battery_learned << 3);
+    if (level == mfr[9] && flags == mfr[8] && pct == mfr[10]) {
         return;
     }
-    user_adv_data[12] = flags;
-    user_adv_data[13] = level;
-    user_adv_data[14] = pct;
-    // Advertising in progress: update it (else the next start uses user_adv_data). Same
-    // content as at the start: our data, then the name (the ROM adds the flags).
+    mfr[8] = flags;
+    mfr[9] = level;
+    mfr[10] = pct;
+    // Advertising in progress: update it (else the next start uses user_scan_rsp_data).
+    // Same content as at the start: our data, then the name (the ROM adds the flags),
+    // and the scan response.
     if (ke_state_get(TASK_APP) == APP_CONNECTABLE) {
         uint8_t buf[sizeof(user_adv_data) + 2 + USER_DEVICE_NAME_LEN];
         memcpy(buf, user_adv_data, sizeof(user_adv_data));
         buf[sizeof(user_adv_data)] = USER_DEVICE_NAME_LEN + 1;
         buf[sizeof(user_adv_data) + 1] = GAP_AD_TYPE_COMPLETE_NAME;
         memcpy(&buf[sizeof(user_adv_data) + 2], USER_DEVICE_NAME, USER_DEVICE_NAME_LEN);
-        app_easy_gap_update_adv_data(buf, sizeof(buf), NULL, 0);
+        app_easy_gap_update_adv_data(buf, sizeof(buf), user_scan_rsp_data, sizeof(user_scan_rsp_data));
     }
 }
 
@@ -1052,8 +1055,8 @@ static void app_resume_system_from_sleep(void)
     }
 }
 
-// BLE device name, "LibRing_" + the ring ID (see ring_id())
-char user_device_name[] = USER_DEVICE_NAME_PREFIX "00";
+// BLE device name, "LibRing_SR08_" + the ring ID (see ring_id())
+char user_device_name[] = USER_DEVICE_NAME_PREFIX "000";
 
 // BLE address read from the OTP by the SDK (arch_system.c), blank on these rings.
 // When not null, the BLE stack uses it instead of the address in the image (nvds.c).
@@ -1157,28 +1160,30 @@ void user_bd_address_init(void)
     memcpy(dev_bdaddr.addr, addr, NVDS_LEN_BD_ADDRESS);
 }
 
-// 8-bit ID of this ring, used in its name: the last byte of its BLE address (as
-// displayed: AA:BB:CC:DD:EE:FF -> FF), unless it still has the default address
+// 12-bit ID of this ring, used in its name: the low 12 bits of its BLE address (as
+// displayed: AA:BB:CC:DD:EE:FF -> EFF), unless it still has the default address
 // (no address of its own and no flash unique ID, see user_bd_address_init()): then a
 // random value (seeded by the TRNG at boot), which changes at each reboot.
-// Only 256 values: 2 rings can have the same name, their addresses still differ.
-static uint8_t ring_id(void)
+// 4096 values: 2 rings can still have the same name, their addresses still differ.
+static uint16_t ring_id(void)
 {
     uint8_t addr[NVDS_LEN_BD_ADDRESS];
     if (get_bd_address(addr) && !is_default_bd_address(addr)) {
-        return addr[0]; // little endian: addr[0] is the last byte displayed
+        // little endian: addr[0] is the last byte displayed
+        return (uint16_t)((addr[1] & 0x0F) << 8 | addr[0]);
     }
-    return co_rand_byte();
+    return co_rand_hword() & 0x0FFF;
 }
 
 static void user_device_name_init(void)
 {
     static const char hex[] = "0123456789ABCDEF";
-    uint8_t id = ring_id();
+    uint16_t id = ring_id();
     g_ring_id = id; // shown by a long press
     char *digits = &user_device_name[sizeof(USER_DEVICE_NAME_PREFIX) - 1];
-    digits[0] = hex[id >> 4];
-    digits[1] = hex[id & 0xF];
+    digits[0] = hex[(id >> 8) & 0xF];
+    digits[1] = hex[(id >> 4) & 0xF];
+    digits[2] = hex[id & 0xF];
     // app_init() already copied the name for the GAP Device Name characteristic
     memcpy(device_info.dev_name.name, user_device_name, USER_DEVICE_NAME_LEN);
     device_info.dev_name.length = USER_DEVICE_NAME_LEN;

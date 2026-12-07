@@ -6,10 +6,18 @@
 #include <stdint.h>
 #include "gapm_task.h"
 
-/// Report: [peer count, air-operation errors, report number, then per peer: ID, mean
-/// RSSI (dBm, int8), number of advertisements heard] (since the previous report)
+/// Report: [PROX_FORMAT_2 | peer count, air-operation errors, report number, then per
+/// peer: ID (2 bytes, little endian), mean RSSI (dBm, int8), number of advertisements
+/// heard] (since the previous report).
+/// ID: model (bits 12-15, PROX_MODEL_*, from the name) | the low 12 bits of the ring's
+/// address (= XXX in LibRing_SR08_XXX). Older firmware: [count (no flag), errors,
+/// number, then per peer: last byte of the address, RSSI, count].
 #define PROX_MAX_PEERS   16
-#define PROX_REPORT_LEN  (3 + 3 * PROX_MAX_PEERS)
+#define PROX_REPORT_LEN  (3 + 4 * PROX_MAX_PEERS)
+#define PROX_FORMAT_2    0x80
+#define PROX_MODEL_OTHER 0  // LibRing_XX (older firmware), name XX = last address byte
+#define PROX_MODEL_SR08  1  // LibRing_SR08_XXX
+#define PROX_MODEL_SY01  2  // LibRing_SY01_XXX
 
 /// Client subscribed / unsubscribed (Proximity characteristic CCCD)
 void prox_enable(bool enable);

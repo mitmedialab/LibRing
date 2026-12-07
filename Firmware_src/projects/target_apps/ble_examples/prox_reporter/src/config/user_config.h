@@ -179,19 +179,21 @@ static const struct advertise_configuration user_adv_conf = {
  *    - The maximum length of the user defined response data shall be 31 bytes.
  ****************************************************************************************
  */
-/// Advertising data: SUOTA service UUID + firmware version (git commit), defined in
+/// Advertising data: SUOTA service UUID (+ the name, appended by the SDK), defined in
 /// firmware_version.c (the only file rebuilt when the commit changes)
-extern uint8_t user_adv_data[15];
+extern uint8_t user_adv_data[4];
 #define USER_ADVERTISE_DATA         user_adv_data
 
 /// Advertising data length - maximum 28 bytes, 3 bytes are reserved to set
 #define USER_ADVERTISE_DATA_LEN     (sizeof(user_adv_data))
 
-/// Scan response data
-#define USER_ADVERTISE_SCAN_RESPONSE_DATA     ""
+/// Scan response data: firmware version (git commit) and battery, manufacturer data
+/// (firmware_version.c)
+extern uint8_t user_scan_rsp_data[11];
+#define USER_ADVERTISE_SCAN_RESPONSE_DATA     user_scan_rsp_data
 
 /// Scan response data length- maximum 31 bytes
-#define USER_ADVERTISE_SCAN_RESPONSE_DATA_LEN (sizeof(USER_ADVERTISE_SCAN_RESPONSE_DATA)-1)
+#define USER_ADVERTISE_SCAN_RESPONSE_DATA_LEN (sizeof(user_scan_rsp_data))
 
 /*
  ****************************************************************************************
@@ -205,14 +207,15 @@ extern uint8_t user_adv_data[15];
  *
  ****************************************************************************************
  */
-/// Device name: "LibRing_XX", XX = 2 hex digits identifying the ring, filled at
-/// boot by user_app_on_init() (user_proxr.c). The web apps match the "LibRing" prefix.
-#define USER_DEVICE_NAME_PREFIX "LibRing_"
+/// Device name: "LibRing_SR08_XXX", XXX = 3 hex digits identifying the ring (the low 12
+/// bits of its address), filled at boot by user_app_on_init() (user_proxr.c). The web
+/// apps match the "LibRing" prefix (SY01 rings: "LibRing_SY01_XXX").
+#define USER_DEVICE_NAME_PREFIX "LibRing_SR08_"
 extern char user_device_name[];
 #define USER_DEVICE_NAME        user_device_name
 
-/// Device name length (fixed: the ID always has 2 digits)
-#define USER_DEVICE_NAME_LEN    (sizeof(USER_DEVICE_NAME_PREFIX "XX")-1)
+/// Device name length (fixed: the ID always has 3 digits)
+#define USER_DEVICE_NAME_LEN    (sizeof(USER_DEVICE_NAME_PREFIX "XXX")-1)
 
 /*
  ****************************************************************************************

@@ -13,12 +13,20 @@
 #define GIT_FLAGS 0x02
 #endif
 
-// USER_ADVERTISE_DATA (user_config.h). The ROM adds the flags (3 bytes) and the SDK
-// appends the device name (12 bytes) if it fits: 3 + 15 + 12 <= 31.
-// Not const: user_proxr.c updates the battery (update_battery()).
-uint8_t user_adv_data[15] = {
+// USER_ADVERTISE_DATA (user_config.h): the SUOTA service UUID. The ROM adds the flags
+// (3 bytes) and the SDK appends the device name (18 bytes): 3 + 4 + 18 = 25 <= 31.
+// The name stays in the advertising data: the other rings scan passively (prox/proximity.c)
+// and only see that.
+uint8_t user_adv_data[4] = {
     // Complete list of 16-bit service UUIDs: SUOTA (0xFEF5)
     0x03, 0x03, 0xF5, 0xFE,
+};
+
+// USER_ADVERTISE_SCAN_RESPONSE_DATA: the version and the battery, in the scan response
+// since the name got longer (LibRing_SR08_XXX: 3 + 4 + 11 + 18 = 36 > 31). Hosts get it
+// with an active scan (BlueZ, Android, macOS, Windows), which merge it with the
+// advertising data. Not const: user_proxr.c updates the battery (update_battery()).
+uint8_t user_scan_rsp_data[11] = {
     // Manufacturer specific data, company ID 0xFFFF (no company, for tests):
     // commit hash (4 bytes, big-endian), flags (bit 0: modified, bit 1: unknown,
     // bit 2: charging, bits 3-4: battery offset / full learned), battery: raw reading - 200

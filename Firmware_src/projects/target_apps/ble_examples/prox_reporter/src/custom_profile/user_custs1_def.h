@@ -93,7 +93,7 @@
 // (src/prox/proximity.c, report format in proximity.h)
 #define DEF_SVC1_PROX_UUID_128      {0xF6, 0x21, 0x75, 0x52, 0x7D, 0xE6, 0x5E, 0x9B, 0xE0, 0x40, 0x83, 0xCA, 0xB2, 0x65, 0x91, 0x24}
 
-#define DEF_SVC1_PROX_CHAR_LEN      51 // PROX_REPORT_LEN
+#define DEF_SVC1_PROX_CHAR_LEN      67 // PROX_REPORT_LEN
 
 #define DEF_SVC1_PROX_USER_DESC     "Proximity"
 

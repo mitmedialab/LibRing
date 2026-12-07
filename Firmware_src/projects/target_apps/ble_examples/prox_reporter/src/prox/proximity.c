@@ -36,6 +36,8 @@
 #define RETRY_DELAY   10    // 100 ms after a failed air operation
 #define RESTART_GUARD 100   // 1 s: connectable advertising restarted at the latest
 
+_Static_assert(DEF_SVC1_PROX_CHAR_LEN >= PROX_REPORT_LEN, "Proximity characteristic too short");
+
 enum air_op { AIR_NONE, AIR_ADV, AIR_SCAN };
 
 static bool enabled;
@@ -48,7 +50,7 @@ static uint8_t errors;                 // failed air operations (saturating)
 static uint8_t seq;                    // report number (the client counts lost reports)
 
 static struct {
-    uint8_t id;      // last byte of the ring's address (= XX in its name LibRing_XX)
+    uint16_t id;     // model << 12 | low 12 bits of the ring's address (proximity.h)
     uint8_t count;
     int16_t sum;
 } peers[PROX_MAX_PEERS];
@@ -73,11 +75,12 @@ static void send_report(void)
     }
     uint8_t buf[PROX_REPORT_LEN];
     uint8_t len = 3;
-    buf[0] = n_peers;
+    buf[0] = PROX_FORMAT_2 | n_peers;
     buf[1] = errors;
     buf[2] = seq;
     for (uint8_t i = 0; i < n_peers; i++) {
-        buf[len++] = peers[i].id;
+        buf[len++] = peers[i].id & 0xFF;
+        buf[len++] = peers[i].id >> 8;
         buf[len++] = (uint8_t)(int8_t)(peers[i].sum / peers[i].count);
         buf[len++] = peers[i].count;
     }
@@ -112,10 +115,13 @@ static void send_report(void)
 
 static void start_adv(void)
 {
-    // Same advertising data as normally (it carries the name LibRing_XX), not connectable
+    // Same advertising data as normally (it carries the name LibRing_SR08_XXX), not
+    // connectable. Without the scan response (version, battery): ADV_NONCONN_IND as
+    // before, not scannable (ADV_SCAN_IND), the other rings scan passively anyway.
     struct gapm_start_advertise_cmd *cmd = app_easy_gap_non_connectable_advertise_get_active();
     cmd->intv_min = MS_TO_BLESLOTS(ADV_INTV_MS);
     cmd->intv_max = MS_TO_BLESLOTS(ADV_INTV_MS);
+    cmd->info.host.scan_rsp_data_len = 0;
     app_easy_gap_non_connectable_advertise_start();
     air = AIR_ADV;
 }
@@ -252,15 +258,22 @@ void prox_on_adv_report(struct gapm_adv_report_ind const *param)
     const struct adv_report *r = &param->report;
     // LibRing rings only: complete local name "LibRing_..." in the advertising data
     bool libring = false;
+    uint16_t model = PROX_MODEL_OTHER;
     for (uint8_t i = 0; i + 1 < r->data_len && i < ADV_DATA_LEN; ) {
         uint8_t len = r->data[i];
         if (len == 0 || i + 1 + len > r->data_len) {
             break;
         }
         uint8_t type = r->data[i + 1];
+        const uint8_t *name = &r->data[i + 2];
         if ((type == GAP_AD_TYPE_COMPLETE_NAME || type == GAP_AD_TYPE_SHORTENED_NAME) &&
-            len - 1 >= 8 && memcmp(&r->data[i + 2], "LibRing_", 8) == 0) {
+            len - 1 >= 8 && memcmp(name, "LibRing_", 8) == 0) {
             libring = true;
+            if (len - 1 >= 13 && memcmp(&name[8], "SR08_", 5) == 0) {
+                model = PROX_MODEL_SR08;
+            } else if (len - 1 >= 13 && memcmp(&name[8], "SY01_", 5) == 0) {
+                model = PROX_MODEL_SY01;
+            }
             break;
         }
         i += 1 + len;
@@ -269,7 +282,8 @@ void prox_on_adv_report(struct gapm_adv_report_ind const *param)
         return;
     }
 
-    uint8_t id = r->adv_addr.addr[0];
+    // little endian: addr[0] is the last byte displayed
+    uint16_t id = model << 12 | (r->adv_addr.addr[1] & 0x0F) << 8 | r->adv_addr.addr[0];
     uint8_t k;
     for (k = 0; k < n_peers && peers[k].id != id; k++) {
     }
