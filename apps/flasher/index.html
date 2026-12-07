@@ -141,10 +141,12 @@
       <li>Rings are updated <b>one at a time</b> (about 10 s each on LibRing firmware, 45 s on a stock ring).</li>
       <li>A failed or interrupted update is <b>safe</b>: the ring keeps its previous firmware. Just try again.</li>
       <li><b>Stock rings</b> (never updated) only take the image of their model: the page tries the 2026 rings' image (0x4C), then the older one (0x17).</li>
-      <li>After an update, a ring keeps its name. A ring that had a <b>factory address</b> (stock rings, a few old ones) gets a new name <code>LibRing_XX</code>: add it again.</li>
+      <li>After an update, a ring keeps its address. Its name is <code>LibRing_SR08_XXX</code> (XXX: the end of its address): rings named <code>LibRing_XX</code> (older firmware) get the longer name, with the same last 2 digits.
+        A ring that had a <b>factory address</b> (stock rings, a few old ones) gets a new address and name: add it again.
+        SY01 rings (<code>LibRing_SY01_XXX</code>) are not updated here.</li>
       <li><b>Battery and signal</b>: read over a short connection when a ring is added (<b>Refresh info</b> reads them again).
         The <b>firmware version</b> shows before an update only in browsers that pass the rings' advertisements to the page (not Android Chrome, not Chrome on Linux).
-        The <b>address</b> is hidden by every browser: only its last byte (the ring's name) is shown; <code>make scan</code> shows it all.</li>
+        The <b>address</b> is hidden by every browser: only its end (in the ring's name) is shown; <code>make scan</code> shows it all.</li>
       <li><b>Android</b>: the chooser opens once per click: press <b>+ Add another ring</b> for each ring.</li>
       <li><b>Linux</b>: Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>.
         If connections keep dropping: <code>ConnectionSupervisionTimeout=400</code> in <code>/etc/bluetooth/main.conf</code>.</li>
@@ -378,6 +380,9 @@ function imagesFor(ring) {
 const rings = new Map(); // device.id -> ring
 let busy = false, stopRequested = false;
 
+// SY01 rings (LibRing_SY01_XXX): another chip, PixArt OTA instead of SUOTA (see SY01/)
+const isSY01 = (name) => /^LibRing_SY01_/i.test(name || '');
+
 function ringKindFromName(name) {
   if (!name) return null;
   if (/^(LibRing|TEST)/i.test(name)) return 'libring';
@@ -441,10 +446,11 @@ function field(label, value, tip) {
   return `<span title="${esc(tip || '')}"><span class="k">${label}</span><span class="v${known ? '' : ' unknown'}">${known ? esc(value) : '?'}</span></span>`;
 }
 
-// Web Bluetooth never gives the address. LibRing_XX: XX is its last byte.
+// Web Bluetooth never gives the address. LibRing_SR08_XXX: XXX is its low 12 bits
+// (…X:XX), LibRing_XX (older firmware): XX is its last byte.
 function addressText(ring) {
-  const m = /^LibRing_([0-9A-F]{2})$/i.exec(ring.name);
-  return m ? `…:${m[1].toUpperCase()}` : null;
+  const m = /^LibRing_(?:[A-Z0-9]{4}_([0-9A-F]))?([0-9A-F]{2})$/i.exec(ring.name);
+  return m ? `…${m[1] ? m[1].toUpperCase() : ''}:${m[2].toUpperCase()}` : null;
 }
 
 function render(ring) {
@@ -453,7 +459,7 @@ function render(ring) {
   el.querySelector('.name').textContent = ring.name;
   const age = ring.adv.at ? ` (${new Date(ring.adv.at).toLocaleTimeString()})` : '';
   el.querySelector('.meta').innerHTML = [
-    field('Address', addressText(ring), 'Browsers hide Bluetooth addresses: the last byte is the one in the ring\'s name (LibRing_XX). The full address: "make scan".'),
+    field('Address', addressText(ring), 'Browsers hide Bluetooth addresses: its end is in the ring\'s name (LibRing_SR08_XXX, older firmware: LibRing_XX). The full address: "make scan".'),
     field('RSSI', ring.adv.rssi != null ? `${ring.adv.rssi} dBm` : null, `Signal strength: closer is higher (−40 near, −80 far)${age}`),
     field('Battery', ring.adv.battery, `Estimated by the ring (it learns its range while charging)${age}`),
     `<span><span class="k">Firmware</span>${versionPill(ring)}</span>`,
@@ -597,6 +603,7 @@ $('add').onclick = async () => {
       else if (e.name !== 'NotFoundError') log(`Add rings: ${e.message}`); // NotFoundError: cancelled
       break;
     }
+    if (isSY01(device.name)) { log(`${device.name}: SY01 rings are not updated here (another OTA protocol)`); continue; }
     added.push(addRing(device, true));
     $('add').textContent = '+ Add another ring';
   }
@@ -831,12 +838,13 @@ async function flashOne(ring) {
         setStatus(ring, 'rebooting, checking…');
         if (wasStock) {
           // its factory address becomes one derived from its flash chip: another device
-          setStatus(ring, '<span class="pill ok">✓ updated</span> It reboots with a new name <b>LibRing_XX</b>: add it again.', 'done');
+          setStatus(ring, '<span class="pill ok">✓ updated</span> It reboots with a new name <b>LibRing_SR08_XXX</b>: add it again.', 'done');
           ring.adv = {};
           return true;
         }
         const v = await verify(ring);
         ring.adv.version = v.ok && fw.commit && !fw.file ? fw.commit : undefined;
+        if (ring.device.name && ring.device.name !== ring.name) ring.name = ring.device.name; // LibRing_XX -> LibRing_SR08_XXX
         setStatus(ring, v.ok ? '<span class="pill ok">✓ updated</span> and running' :
           '<span class="pill ok">✓ updated</span> <span class="muted">(not seen after the reboot yet: give it a few seconds)</span>', 'done');
         log(`${ring.name}: updated${v.ok ? ', reconnected after the reboot' : ', not reconnected after the reboot'}`);
@@ -913,7 +921,7 @@ loadReleases();
 // The rings this site was allowed to use before (here or in the other LibRing apps)
 (async () => {
   if (!bt?.getDevices) return;
-  const devices = await bt.getDevices();
+  const devices = (await bt.getDevices()).filter((d) => !isSY01(d.name));
   for (const d of devices) addRing(d, false);
   if (devices.length) {
     log(`rings allowed before: ${devices.map((d) => d.name).join(', ')}`);

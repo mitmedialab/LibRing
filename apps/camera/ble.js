@@ -114,7 +114,7 @@
         pendingDevice = null;
       } else {
         device = await navigator.bluetooth.requestDevice({
-          filters: [{ namePrefix: 'LibRing' }, { name: 'TEST' }], // LibRing_XX (XX: ring ID), LibRing, TEST: older firmware
+          filters: [{ namePrefix: 'LibRing' }, { name: 'TEST' }], // LibRing_SR08_XXX, LibRing_SY01_XXX (XXX: ring ID); LibRing_XX, LibRing, TEST: older firmware
           optionalServices: [serviceUuid]
         });
       }

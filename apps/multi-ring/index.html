@@ -225,7 +225,16 @@ function batteryText(reading, charging) {
   }
   return `≈${pct.toFixed(0)} % (${volts.toFixed(2)} V)`;
 }
-const NAME_PREFIX = 'LibRing';
+const NAME_PREFIX = 'LibRing'; // LibRing_SR08_XXX, LibRing_SY01_XXX, LibRing_XX (older firmware), LibRing
+const isRingName = (name) => !!name && (name.startsWith(NAME_PREFIX) || name === 'TEST'); // TEST: oldest firmware
+const RING_FILTERS = [{ namePrefix: NAME_PREFIX }, { name: 'TEST' }];
+const hex = (v, digits) => v.toString(16).toUpperCase().padStart(digits, '0');
+// Name of a ring heard by another one, from its Proximity ID (see onProx)
+const PROX_MODELS = { 1: 'SR08_', 2: 'SY01_' };
+function proxPeerName(id) {
+  const model = PROX_MODELS[id >> 12];
+  return model ? `LibRing_${model}${hex(id & 0xFFF, 3)}` : `LibRing_${hex(id & 0xFF, 2)}`;
+}
 const RSSI_ALPHA = 0.25;   // exponential average of the RSSI
 const RSSI_FLOOR = -100;   // link RSSI readings below: not real (see onAccel)
 const STALE_MS = 3000;     // not heard for that long: greyed out
@@ -317,15 +326,20 @@ class Ring {
     }
     this.lastRawRssi = rssi;
   }
-  // [n, errors, report number, (id, mean RSSI, count) * n] after each scanning phase
-  // (first test builds: no report number, length 2 + 3 n)
+  // After each scanning phase (prox/proximity.h):
+  // [0x80 | n, errors, report number, (id (2 bytes LE), mean RSSI, count) * n], id = model
+  // (bits 12-15: 1 SR08, 2 SY01, 0 older firmware) | low 12 bits of the address;
+  // firmware before the LibRing_SR08_XXX names: [n, errors, report number, (last address
+  // byte, mean RSSI, count) * n]; first test builds: no report number, length 2 + 3 n
   onProx(v) {
     const now = performance.now();
     if (v.byteLength < 2) return; // nothing reported yet (read before the first report)
-    if (v.byteLength % 3 === 0 && v.getUint8(2) === this.lastSeq) return; // read twice
-    const n = v.getUint8(0);
+    const wide = (v.getUint8(0) & 0x80) !== 0;
+    const size = wide ? 4 : 3; // bytes per peer
+    const head = wide || v.byteLength % 3 === 0 ? 3 : 2;
+    if (head === 3 && v.getUint8(2) === this.lastSeq) return; // read twice
+    const n = v.getUint8(0) & 0x7F;
     this.proxErrors = v.getUint8(1);
-    const head = v.byteLength % 3 === 0 ? 3 : 2;
     if (head === 3) {
       const seq = v.getUint8(2);
       if (this.lastSeq != null) this.lostReports += (seq - this.lastSeq - 1) & 0xFF;
@@ -333,10 +347,11 @@ class Ring {
     }
     this.reportTimes.push(now);
     while (now - this.reportTimes[0] > 3000) this.reportTimes.shift();
-    for (let i = 0; i < n && head + 3 * i + 2 < v.byteLength; i++) {
-      const o = head + 3 * i;
-      const id = v.getUint8(o), rssi = v.getInt8(o + 1), count = v.getUint8(o + 2);
-      const name = `LibRing_${id.toString(16).toUpperCase().padStart(2, '0')}`;
+    for (let i = 0; i < n && head + size * (i + 1) <= v.byteLength; i++) {
+      const o = head + size * i;
+      const id = wide ? v.getUint16(o, true) : v.getUint8(o);
+      const rssi = v.getInt8(o + size - 2), count = v.getUint8(o + size - 1);
+      const name = wide ? proxPeerName(id) : `LibRing_${hex(id, 2)}`;
       let p = this.peers.get(name);
       if (!p) { p = { lpf: {}, times: [], history: [] }; this.peers.set(name, p); ringColor(name); }
       p.avg = lowPass(p.lpf, rssi, now);
@@ -496,7 +511,7 @@ $('add').onclick = async () => {
     let device;
     try {
       device = await bt.requestDevice({
-        filters: [{ namePrefix: NAME_PREFIX }], optionalServices: [SERVICE],
+        filters: RING_FILTERS, optionalServices: [SERVICE],
         ...(added.length ? { exclusionFilters: added } : {}),
       });
     } catch (e) {
@@ -509,7 +524,7 @@ $('add').onclick = async () => {
 };
 
 async function connectAllowed(why) {
-  const devices = (await bt.getDevices()).filter((d) => d.name?.startsWith(NAME_PREFIX));
+  const devices = (await bt.getDevices()).filter((d) => isRingName(d.name));
   log(`${why || 'allowed rings'}: ${devices.map((d) => d.name).join(', ') || 'none'}`);
   if (!devices.length) log('(Chrome remembers the rings across its restarts only with ' +
     'chrome://flags/#enable-web-bluetooth-new-permissions-backend enabled)');
@@ -541,7 +556,7 @@ if (bt?.getDevices) setTimeout(() => connectAllowed('connecting the rings allowe
 const seen = new Map(); // name -> { rssi, last, times[] }
 
 function onAdvert(name, rssi) {
-  if (!name?.startsWith(NAME_PREFIX) || rssi == null) return;
+  if (!isRingName(name) || rssi == null) return;
   const now = performance.now();
   let s = seen.get(name);
   if (!s || now - s.last > STALE_MS) s = { rssi, last: now, times: [] }; // restart the average
@@ -559,7 +574,7 @@ let scanListening = false;
 async function startScan() {
   if (!bt.requestLEScan) return false;
   try {
-    scan = await bt.requestLEScan({ filters: [{ namePrefix: NAME_PREFIX }], keepRepeatedDevices: true });
+    scan = await bt.requestLEScan({ filters: RING_FILTERS, keepRepeatedDevices: true });
     if (!scanListening) {
       scanListening = true;
       bt.addEventListener('advertisementreceived', (e) => onAdvert(e.device?.name || e.name, e.rssi));
@@ -868,7 +883,7 @@ function renderMatrix(now) {
   // columns in the same order as the rows (rings not connected: after them, by name)
   const heard = [...new Set(measuring.flatMap((r) => [...r.peers.keys()]))].sort(byRank(ringRank));
   const head = `<tr><th>heard by ↓ / ring →</th>${heard.map((n) =>
-    `<th><span class="key" style="background:${ringColor(n)}"></span>${esc(n.replace('LibRing_', ''))}</th>`).join('')}
+    `<th><span class="key" style="background:${ringColor(n)}"></span>${esc(short(n))}</th>`).join('')}
     <th>reports/s</th><th>lost</th><th>errors</th></tr>`;
   const rows = measuring.map((r) => {
     const name = `<td><span class="key" style="background:${ringColor(r.name)}"></span>${esc(r.name)}</td>`;
@@ -893,7 +908,8 @@ function renderMatrix(now) {
 
 const links = new Map(); // id -> Link (a ring and this computer, or two rings)
 window.links = links;
-const short = (name) => name.replace('LibRing_', '');
+// Short label: LibRing_SR08_157 -> SR08 157, LibRing_SY01_0F3 -> SY01 0F3, LibRing_57 -> 57
+const short = (name) => name.replace(/^LibRing_/, '').replace(/^([A-Z0-9]{4})_([0-9A-F]{3})$/, '$1 $2');
 function linkFor(id, label, peer) {
   let l = links.get(id);
   if (!l) { l = new Link(id, label, peer); links.set(id, l); }

@@ -226,7 +226,7 @@
     <canvas class="trend" id="trtemp"></canvas>
     <p class="hint" style="margin: 4px 0">From the frequency of an oscillator inside the microcontroller (RC16M, measured
       against the crystal every second): fewer counts when warmer, 5 to 8 counts per &deg;C depending on the ring. The
-      temperature of the ring itself, not of the skin. Each ring needs its own references: LibRing_6B, 0E, 06 and 57 come
+      temperature of the ring itself, not of the skin. Each ring needs its own references: the rings whose name ends in 6B, 0E, 06 and 57 come
       calibrated (22 and 37 &deg;C); for another ring, "Set" adds a reference once the reading has settled at a known
       temperature (kept in this browser), two references far apart give its slope.</p>
   </div>
@@ -310,6 +310,8 @@ const TREND_MAX = 600;         // 10 min
 // 0E, 06, 57 (2026-11-14, with 6B, all 4 together): table at 22 C, laptop exhaust at 37 C
 // (thermometer). Counts differ a lot between rings (2645-3157 at 22 C) and so do the slopes
 // (5.4-8.0 counts per C): one calibration per ring, 2 references to get its slope.
+// Keyed by the names of the firmware of that time (LibRing_XX, XX = last address byte);
+// rings named LibRing_SR08_XXX use them too (oldName()), e.g. 57 = LibRing_SR08_157.
 const RC16_COUNTS_PER_C = 9.5;
 const RC16_DEFAULT_CAL = {
   LibRing_6B: [{count: 3325, temp: 7.5}, {count: 3163, temp: 22}, {count: 2995, temp: 42}],
@@ -626,7 +628,7 @@ function render() {
     // The ring computes the heart rate: 0 without a clear pulse (confidence < 50), while
     // the hand moves (> 200 mg) and for 5 s after (its samples are dropped). The app's own
     // estimate is only a cross-check (or the value, without ring data)
-    const ring = agcState && agcState.fs > 0;
+    const ring = agcState && agcState.fs > 0 && !isSy01();  // SY01: no heart rate on the ring
     const scale = agcState ? agcState.fs / FS : 1;
     const bpm = ring ? agcState.bpm : appBpm * scale;
     const r = ring ? agcState.conf / 100 : appR;
@@ -705,10 +707,26 @@ function renderSpo2() {
     `leak red ${a.leak[0] * 16} IR ${a.leak[1] * 16} counts per current unit${noLeak ? ' (not calibrated)' : ''}`;
 }
 
+// Name of an SR08 ring on firmware before the LibRing_SR08_XXX names: LibRing_XX, XX = the
+// last 2 digits (calibrations saved or built in under that name), else null
+function oldName(name) {
+  const m = /^LibRing_SR08_[0-9A-F]([0-9A-F]{2})$/.exec(name || '');
+  return m ? `LibRing_${m[1]}` : null;
+}
+// localStorage value saved under this ring's name, else under its older name
+function loadByName(key) {
+  for (const name of [device ? device.name : '', device && oldName(device.name)]) {
+    if (name == null) continue;
+    try { const v = JSON.parse(localStorage.getItem(key(name))); if (v) return v; } catch (e) { /* private mode */ }
+  }
+  return null;
+}
+
 // ---- SpO2 mode and leak calibration (kept per ring name in this browser) ----
 // per ring and red / IR pulse lengths (the leak per current unit depends on them)
-const leakKey = () => `libring-leak-${device ? device.name : ''}-p${$('redpulse').value}-${$('irpulse').value}`;
-function loadLeak() { try { return JSON.parse(localStorage.getItem(leakKey())); } catch (e) { return null; } }
+const leakKeyFor = (name) => `libring-leak-${name}-p${$('redpulse').value}-${$('irpulse').value}`;
+const leakKey = () => leakKeyFor(device ? device.name : '');
+function loadLeak() { return loadByName(leakKeyFor); }
 function saveLeak(l) { try { localStorage.setItem(leakKey(), JSON.stringify(l)); } catch (e) { /* private mode */ } }
 async function sendLeak() {
   if (!ppg) return;
@@ -850,8 +868,19 @@ async function readAll() {
 }
 
 // ---- connection ----
+// SY01 (PixArt PAR2860 + HX3918, firmware patch in SY01/patch): no gain control and no
+// heart rate on the ring. Its green LED is noisy below current ~16 (5 % of the reading at
+// 2, 0.1 % from 16, 2026-12-04 sweep), and saturates from ~14 with 64 us pulses: manual
+// current 16 with 32 us pulses (~155k), and the app's own heart rate.
+const isSy01 = () => /^LibRing_SY01/.test(device?.name || '');
+const SY01_CURRENT = 16, SY01_ON_TIME = 16;
 async function startSensor() {
   traces[0].length = traces[1].length = 0;
+  if (isSy01() && $('auto').checked) {
+    $('auto').checked = false;
+    current = SY01_CURRENT; $('ontime').value = String(SY01_ON_TIME);
+    log(`SY01: manual current ${SY01_CURRENT}, ${2 * SY01_ON_TIME} us pulses (no gain control on this ring)`);
+  }
   await gatt(() => ppg.startNotifications()); // subscribing starts the sensor (stock setup)
   rateT0 = performance.now(); sampleCount = 0;
   await command(CMD_AGC, $('auto').checked ? 1 : 0);
@@ -986,10 +1015,12 @@ $('trendclear').onclick = () => { trend.length = 0; hrv.ibis.length = 0; hrv.pre
   tempTrend.length = 0; rc16Smooth = null; renderTemperature(); };
 
 // ---- temperature (experimental) ----
-const calKey = () => `libring-rc16cal-${device ? device.name : ''}`;
+const calKeyFor = (name) => `libring-rc16cal-${name}`;
+const calKey = () => calKeyFor(device ? device.name : '');
 function loadCal() { // [{count, temp}, ...] or null
-  try { const c = JSON.parse(localStorage.getItem(calKey())); if (c) return c; } catch (e) { /* private mode */ }
-  return device ? RC16_DEFAULT_CAL[device.name] || null : null;
+  const c = loadByName(calKeyFor);
+  if (c) return c;
+  return device ? RC16_DEFAULT_CAL[device.name] || RC16_DEFAULT_CAL[oldName(device.name)] || null : null;
 }
 function calPoints(cal) { // sorted by count, without pairs too close to give a slope
   const pts = [...cal].sort((a, b) => a.count - b.count);

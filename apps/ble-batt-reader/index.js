@@ -4,7 +4,7 @@ const fs = require('fs');
 // Noble uses UUIDs without hyphens, in lowercase
 const SVC_UUID = '00112233445566778899aabbccddeeff';
 const BATT_UUID = 'e15175c380060d8a704808c0353e678a';
-// LibRing_XX (XX: ring ID), or LibRing / TEST from older firmware
+// LibRing_SR08_XXX, LibRing_SY01_XXX (XXX: ring ID), or LibRing_XX / LibRing / TEST from older firmware
 const isRing = (name) => !!name && (name.startsWith('LibRing') || name === 'TEST');
 
 console.log('Please wait, initializing Bluetooth...');
