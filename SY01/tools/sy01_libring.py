@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Test the LibRing service of a patched SY01 (patch/, stock 2.1.4 + LibRing) from Linux.
+
+Uses ./att (raw LE ATT socket, fixed handles: BlueZ's GATT client drops this ring).
+Handles come from patch/build/*.json (written by build.py), defaults below.
+
+  python3 sy01_libring.py diag    ADDR            # ping + flash map + state pages (read-only)
+  python3 sy01_libring.py gatt    ADDR            # services + characteristics (raw discovery)
+  python3 sy01_libring.py battery ADDR            # LibRing battery characteristic
+  python3 sy01_libring.py acc     ADDR [SECONDS]  # stage >= 2: accelerometer stream, rate
+  python3 sy01_libring.py ppg     ADDR [SECONDS]  # stage 3: PPG packets
+
+Diagnostics (Control Point): write [A0, op, arg], then read 8 bytes [A0, op, ...]:
+  A0 00 n  ping: 'S' '4' n^0x5A n+0x11 HX3918-ID accel-state[1]
+  A0 01 0  flash layout descriptor address (ROM RAM)
+  A0 01 1..6  descriptor +0x0A boot record, +0x10 bank A, +0x14 bank B, +0x18 settings,
+              +0x1C ?, +0x20 table (4 bytes each, little-endian)
+  A0 01 7  first word of the ROM's GATT table pointers
+  A0 01 8  adv count, MTU, accel CCCD, PPG CCCD
+  A0 01 9  sensor ownership / streaming flags; 10: sent counters; 11: battery mV, %, drops
+  A0 01 12 connection: interval requested (bits 1:0: 1 = 7.5-10 ms, 2 = 15-30 ms; 7:2 re-requests),
+           drops since the request, accel queue, accel drops, FIFO overruns
+"""
+import argparse
+import asyncio
+import glob
+import json
+import os
+import struct
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+H = {"CTRL": 0x44, "ACC": 0x46, "ACC_CCCD": 0x47, "BTN": 0x49, "BTN_CCCD": 0x4A,
+     "BATT": 0x4C, "BATT_CCCD": 0x4D, "PPG": 0x4F, "PPG_CCCD": 0x50}
+
+
+def load_handles():
+    js = sorted(glob.glob(os.path.join(HERE, "..", "patch", "build", "sy01_libring_214_s*.json")))
+    if js:
+        h = json.load(open(js[-1]))["build"]["gatt"]["handles"]
+        H.update({k: int(v, 16) if isinstance(v, str) else v for k, v in h.items()})
+
+
+class Link:
+    def __init__(self, addr, mtu=185):
+        self.addr, self.mtu = addr, mtu
+        self.resp, self.notes = asyncio.Queue(), asyncio.Queue()
+
+    async def __aenter__(self):
+        self.p = await asyncio.create_subprocess_exec(
+            os.path.join(HERE, "att"), self.addr, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, env={**os.environ, "ATT_MTU": str(self.mtu)})
+        line = (await asyncio.wait_for(self.p.stdout.readline(), 30)).decode()
+        if "connected" not in line:
+            raise RuntimeError("att: " + line)
+        self.task = asyncio.create_task(self._rx())
+        await asyncio.sleep(1.0)          # the ring's own MTU request
+        return self
+
+    async def __aexit__(self, *exc):
+        try:
+            self.p.stdin.close()
+            await asyncio.wait_for(self.p.wait(), 5)
+        except Exception:
+            self.p.kill()
+
+    async def _rx(self):
+        while True:
+            line = await self.p.stdout.readline()
+            if not line:
+                await self.resp.put(None)
+                await self.notes.put(None)
+                return
+            f = line.decode().split()
+            if len(f) >= 3 and f[1] == "rx":
+                pdu = bytes.fromhex(f[2])
+                if pdu[0] == 0x1B:
+                    await self.notes.put((time.monotonic(), pdu[1] | pdu[2] << 8, pdu[3:]))
+                elif pdu[0] & 1 and pdu[0] != 0x1D:   # responses (odd opcodes)
+                    await self.resp.put(pdu)
+            elif "closed" in line.decode():
+                print("link closed")
+
+    async def _cmd(self, s, op):
+        self.p.stdin.write((s + "\n").encode())
+        await self.p.stdin.drain()
+        r = await asyncio.wait_for(self.resp.get(), 10)
+        if r is None:
+            raise RuntimeError("link closed")
+        if r[0] != op:
+            raise RuntimeError(f"ATT error {r.hex()}")
+        return r[1:]
+
+    async def raw(self, pdu):
+        """Send a raw ATT request, return the whole response PDU."""
+        self.p.stdin.write(f"X 0 {pdu.hex()}\n".encode())
+        await self.p.stdin.drain()
+        r = await asyncio.wait_for(self.resp.get(), 10)
+        if r is None:
+            raise RuntimeError("link closed")
+        return r
+
+    async def write(self, h, b):
+        await self._cmd(f"r {h:x} {b.hex()}", 0x13)
+
+    async def read(self, h):
+        return await self._cmd(f"R {h:x}", 0x0B)
+
+
+async def diag(L, op, arg):
+    await L.write(H["CTRL"], bytes([0xA0, op, arg]))
+    return await L.read(H["CTRL"])
+
+
+async def cmd_diag(addr):
+    async with Link(addr) as L:
+        r = await diag(L, 0, 0x37)
+        ok = r[:4] == b"\xa0\x00S4" and r[4] == 0x37 ^ 0x5A and r[5] == 0x48
+        print(f"ping  {r.hex()}  {'OK' if ok else 'UNEXPECTED'}  HX3918 id 0x{r[6]:02x}")
+        names = {0: "descriptor", 1: "+0x0A boot record", 2: "+0x10 bank A", 3: "+0x14 bank B",
+                 4: "+0x18 settings", 5: "+0x1C", 6: "+0x20 table", 7: "gatt ptr[0]"}
+        for page in range(8):
+            r = await diag(L, 1, page)
+            print(f"map {page}  {r.hex()}  {names[page]:18} 0x{struct.unpack_from('<I', r, 4)[0]:08x}")
+        for page in (8, 9, 10, 11, 12):
+            print(f"page {page:2} {(await diag(L, 1, page)).hex()}")
+
+
+async def cmd_gatt(addr):
+    """Primary services + characteristics, as the ROM serves them (Read By Group Type / Type)."""
+    async with Link(addr) as L:
+        start = 1
+        while start <= 0xFFFF:
+            r = await L.raw(bytes([0x10]) + start.to_bytes(2, "little") + b"\xff\xff\x00\x28")
+            if r[0] != 0x11:
+                break
+            for i in range(2, len(r), r[1]):
+                e = r[i : i + r[1]]
+                s, en = int.from_bytes(e[0:2], "little"), int.from_bytes(e[2:4], "little")
+                print(f"service 0x{s:04x}-0x{en:04x} {e[4:][::-1].hex()}")
+                start = en + 1
+        start = 1
+        while start <= 0xFFFF:
+            r = await L.raw(bytes([0x08]) + start.to_bytes(2, "little") + b"\xff\xff\x03\x28")
+            if r[0] != 0x09:
+                break
+            for i in range(2, len(r), r[1]):
+                e = r[i : i + r[1]]
+                h = int.from_bytes(e[0:2], "little")
+                print(f"  char 0x{h:04x} props 0x{e[2]:02x} value 0x{int.from_bytes(e[3:5], 'little'):04x} "
+                      f"{e[5:][::-1].hex()}")
+                start = h + 1
+
+
+async def cmd_battery(addr):
+    async with Link(addr) as L:
+        b = await L.read(H["BATT"])
+        reading = b[0] << 8 | b[1]
+        print(f"{b.hex()}  reading {reading} (~{reading * 4150 // 323} mV)  charging {b[2]}  "
+              f"format {b[3]}  {b[4]} %")
+
+
+async def stream(addr, secs, h_val, h_cccd, show):
+    async with Link(addr) as L:
+        await L.write(h_cccd, b"\x01\x00")
+        t0, n, last = time.monotonic(), 0, None
+        try:
+            while time.monotonic() - t0 < secs:
+                try:
+                    item = await asyncio.wait_for(L.notes.get(), 1.0)
+                except asyncio.TimeoutError:
+                    continue
+                if item is None:
+                    break
+                t, h, d = item
+                if h == h_val:
+                    n += 1
+                    if n <= 5 or n % 50 == 0:
+                        print(f"{t - t0:7.3f} {show(d)}")
+                    last = t
+        finally:
+            await L.write(h_cccd, b"\x00\x00")
+        dt = (last - t0) if last else 0
+        print(f"{n} notifications in {dt:.1f} s ({n / dt if dt else 0:.1f} /s)")
+
+
+def show_acc(d):
+    x, y, z = struct.unpack(">hhh", d[:6])
+    return f"acc x {x:6} y {y:6} z {z:6}  range {d[6]} rssi {d[7]}"
+
+
+def show_ppg(d):
+    if os.environ.get("PPG_SAMPLES") and len(d) > 35:
+        out = []
+        for k in range(d[1]):
+            r = int.from_bytes(d[35 + 3 * k : 38 + 3 * k], "little")
+            v = r & 0x1FFFFF
+            v -= 0x200000 if v & 0x100000 else 0
+            out.append(f"{(r >> 21) & 3}:{v}")
+        return f"seq {d[0]:3} n {d[1]:2} mode {d[19]} | " + " ".join(out)
+    return f"ppg seq {d[0]:3} n {d[1]:2} fifo {d[2]:2} led {d[3]} rate {int.from_bytes(d[16:18], 'little') / 100} Hz len {len(d)}"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg"])
+    ap.add_argument("addr")
+    ap.add_argument("seconds", nargs="?", type=float, default=10)
+    a = ap.parse_args()
+    load_handles()
+    if a.cmd == "diag":
+        asyncio.run(cmd_diag(a.addr))
+    elif a.cmd == "gatt":
+        asyncio.run(cmd_gatt(a.addr))
+    elif a.cmd == "battery":
+        asyncio.run(cmd_battery(a.addr))
+    elif a.cmd == "acc":
+        asyncio.run(stream(a.addr, a.seconds, H["ACC"], H["ACC_CCCD"], show_acc))
+    else:
+        asyncio.run(stream(a.addr, a.seconds, H["PPG"], H["PPG_CCCD"], show_ppg))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
