@@ -1,0 +1,8 @@
+claude --resume 65be5860-3dad-42e9-af9c-a58d02c14344
+
+TODO:
+- check that the new rings can do the same as the old ones
+- check all the pull requests / issues
+- extrapolate for the SR16
+
+
