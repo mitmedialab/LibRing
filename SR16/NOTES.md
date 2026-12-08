@@ -144,4 +144,23 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - Fixed stage 1 flashed + re-flashed over itself: name LibRing_SR16_7A2, button good (user).
 - Debug build options kept: `--skip-hook adv`, `--adv-passthru`, `--no-ram-name`.
 - Phone camera (adb, Samsung camera app + `screenrecord`) looks at the ring screen: I can record it.
-- Next: stage 2 (accel stream), stage 3 (PPG).
+
+## Stage 2: accelerometer (2026-12-08, LIVE, ring left on it)
+- Same as the SR08 for the web apps: LibRing service UUIDs, 8-byte accel notification
+  (x, y, z big-endian, ~2048 counts/g, range 3, RSSI 127), 1-byte button notification.
+- **Slow-interval gate:** the stock firmware asks for 187.5 ms once per connection (event 0x8000,
+  0x1000ACA4; also 0x1000F200 -> 0x1000F228). That allows ~5 notifications/s: 5 s at ~5/s after
+  each connection. New hooks skip both requests while a sensor streams.
+- **Accel timer 20 ms** (was 200 ms in the SY01 port): 200 ms gave bursts of 10 samples every 200 ms
+  (jerky gesture app). 20 ms: one sample per read, ~2 holes of 40 ms per second (timer vs sensor
+  clock). **10 ms and 15 ms stall** the stream after 2-8 s (stock tick work starves the main loop),
+  then the ring may reboot.
+- **Retry the fast interval after 15 drops** (was 50): Chrome on Linux was slow for ~5 s at the start.
+- **Touch button = GPIO 10** (IRQ callback 0x1002AFF4, read 0x100164D8). Notified on each change
+  (1 = touched), like the SR08. The stock UI keeps the button (modes, screen saver: long press).
+  The touch-state struct at 0x2000207C is what the 29 B scan response overwrote (stage 1 bug).
+- Live: 49-50 samples/s, gaps 10-30 ms; 90 s stable; user: gesture recognition "good enough",
+  button seen in the app.
+- **Open:** 1 reboot in ~6 min of streaming (diag reads during the stream, not reproduced in 3 × 60 s).
+- Stage 3 (PPG) builds and passes the gates but is only 44 B below the 0x2F000 limit: not flashed yet.
+- Next: stage 3 (PPG), SR16 in the apps (flasher skip, PPG settings).
