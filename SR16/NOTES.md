@@ -1,0 +1,147 @@
+# SR16 ring — can we do what we did on the SY01?
+
+First look 2026-12-08, **without the ring** (it was off): everything below comes from the
+2026-12-01 SpO2 recordings (`recordings/2026-12-01_spo2_vs_sr16/`), the RWFit app notes
+(`../SY01/NOTES.md`) and @yuxiangcheng2002's private repo.
+
+## What we know
+- Address `38:00:00:00:B7:A2`, adv name `SR16`, app RWFit (`com.rw.revivalfit`).
+- Services (bluetoothctl, 2026-12-01): `180D`, `A00A`, `0BC0`, ...
+- **Same RWFit firmware family as the SY01**:
+  - Same ATT handles: B002 write `0x3E`, B003 notify `0x40` / CCCD `0x41`.
+  - RWFit also enables CCCD **`0x37`** on the SR16. On the SY01, `0x37` is the CCCD of
+    **FF01 = the PixArt OTA characteristic**.
+  - FIRMWARE_VERSION (516) reply has the SY01 layout and length (0x13):
+    `02 04 10 | 02 05 00 | 00 30 00 40 00 | "303....."` → firmware **2.5.0**,
+    model string starts with `303` (rest lost: MTU 23 cut every capture at 20 bytes).
+  - Has the `0BC0` service, like the friend's SY01 `30330200` (2.5.x, also shipped with 2.5.0).
+    Our SY01 `30330000` (2.1.x) has none.
+- So the SR16 is **very likely a PixArt PAR2860** ring with the **2.5.x** code base.
+
+## 1. OTA: probably yes (same as SY01)
+- RWFit picks the OTA type from the services: `FF00` + `FF01` → PixArt ("PXI").
+- If the SR16 has `FF00`/`FF01` (CCCD 0x37 says yes), the SY01 flasher should work as is:
+  `../SY01/tools/sy01_ota.py` (raw ATT socket, FF01 `0x36`, no pairing, no signature,
+  16-bit byte-sum checksum, dual bank A/B).
+- **To confirm (read-only, ring on the charger, phone BT off):**
+  1. `python3 ../SY01/tools/sy01_ota.py info 38:00:00:00:B7:A2` (raw ATT, FF01 handle 0x36)
+     → a `0E .. 23` reply = PixArt OTA receiver; gives version tag + sum16 of the running
+     image (writes no flash). (`sy01_ota.py services` uses bleak: sees 0 services here.)
+  2. Read the full FIRMWARE_VERSION reply with a bigger MTU → exact model (8 chars).
+  - The SR16 needed a bond for the A00A commands on 2026-12-01 (see memory/recording);
+    FF01 on the SY01 needed none.
+
+## Model (from the phone, 2026-12-08)
+- RWFit MMKV store (`files/mmkv/mmkv.default`, key `38:00:00:00:B7:A2device_model_info`):
+  model **`30380000`**, note "SY14V10_乐也_SR16（中性软件）" → board **SY14V10**.
+- RWFit's network logs from 2026-12-01 are gone (only 12-04 and 12-08 kept).
+
+## Vendor server: no image for this model
+- `getOtaUpgradeInfo?currentVersion=2.5.0&deviceId=38:00:00:00:B7:A2&model=30380000...` → `data: null`.
+- Same with `currentVersion=1.0.0` → `data: null`. So no SR16 image on the server
+  (at least not for this ring). Stopped there (no guessing).
+- The APK bundles no ring firmware (only watch-face `dial_base_*.bin`).
+- The PixArt OTA receiver has **no flash read command** (SDK `ota.h`: 0x10-0x24, writes only).
+
+## STOCK FIRMWARE FOUND (2026-12-08): 2.5.5
+- Official RWFitSDK docs (RW_Android_SDK `doc/blesdkandroid_en.md` 3.2.3.1, same in iOS/Flutter/
+  HarmonyOS/RN docs) give the list endpoint:
+  `GET https://ruiwo168.com/api/device/getOtaListByModel?model=30380000`
+  → id 289, fromVersion 0.0.0, **toVersion 2.5.5**, size 187096, created 2026-07-27,
+  `http://cdn.ruiwo168.com/2026-07-27/unclassified/2081631289299951616.bin`
+  (`getOtaUpgradeInfo` returned null for this ring: that one is per-device / staged).
+- Saved: `stock_fw/SR16_30380000_V2.5.5.bin` (git-ignored), sha256 08debc19...498453b7, sum16 **0x7536**.
+- Plain Cortex-M0 image: SP 0x20007DB8, reset 0x100000D5 → load **0x10000000**.
+  Strings: `30380000` @0x671C (model, like `30330200` @0x6960 in 2.5.9), `SR16` @0xD53C,
+  GATT default name `PixArt BLE Keyboard` @0x2B2CE (2.5.9: @0x2C693).
+  → same 2.5.x code base as the friend's SY01 30330200 2.5.9 (SP 0x20007DB0, 189356 B).
+- Our ring runs **2.5.0** (not saved anywhere): the first flash is one-way to 2.5.5 at best.
+- RWFitSDK repos + 4 forks: no firmware file in any git history (checked 2026-12-08).
+- The official docs say: model must match `deviceClazz` exactly, or the ring may be bricked.
+
+## Online search (2026-12-08): no SR16 image anywhere
+- github.com/jupitercore-max/sr16-ble-debug (Web Bluetooth page for an SR16): lists services
+  `FF00` (FF01/FF02/FF03), `0BC0` (0BC1/0BC2), `A00A`, `180D` → **independent confirmation
+  of the PixArt OTA service on an SR16**.
+- github.com/TheInsidiousMachine/smart-ring-repacker: SY01 30330000 2.1.4 only (same as ours),
+  no SR16, no dump route; says no SWD recovery shown.
+- PulseLoop (saksham2001/PulseLoopiOS) supports SR16 over the A00A protocol; "JieLi framing"
+  there is only the vendor SDK's name for the AB frames, not the chip.
+- Another SR16 runs fw V2.3.1 (openclaw-attention-ring, repo now gone): SR16 builds exist
+  on several versions, but none is public.
+
+## 2. Stock firmware binary: not yet (old plan below)
+- Needed to decompile: the binary patch is tied to exact addresses of one stock image.
+- Vendor server: `getOtaUpgradeInfo?currentVersion=2.5.0&deviceId=38:00:00:00:B7:A2&model=<model>&platform=1&appversion=6.2.8`
+  → `downloadUrl` on `cdn.ruiwo168.com/ota/<model>/...bin`.
+- Missing piece: the **exact model** (`303xxxxx`). Don't guess it on the server.
+- Ways to get it:
+  - **Phone (best)**: RWFit's own log `files/logger/network/` may already hold the SR16 OTA
+    query from 2026-12-01 (it held the SY01 one). Needs the rooted Note10+ on USB.
+  - **Ring**: version reply with MTU > 23, or the "CD<model>" manufacturer data in its adv.
+
+## 3. LibRing_SR16_XXX: plan once we have the binary
+- Name rule (stash + SY01 patch): `LibRing_<MODEL>_XXX`, XXX = low 12 bits of the address
+  → this ring = **`LibRing_SR16_7A2`** (16 chars, same slot as `LibRing_SY01_0F3`).
+- Base: the friend's **2.5.9 patches** (patch03b..03d, `ble-re/rwfit/`), closer than our
+  2.1.4 port: same 2.5.x code base, `0BC0` service present.
+- Steps (same as SY01):
+  1. Ghidra on the stock image (load 0x10000000), find the function matches with 2.5.9.
+  2. Re-resolve every hook + literal (`SY01/patch/build.py` + `verify.py` style, Unicorn gates).
+  3. Stage 1 only: name + LibRing service + battery + diag. Flash only with the user's OK,
+     then **round trip back to stock** before stage 2 (accel) and 3 (PPG).
+- Tools to extend: `suota_flash.py` / flasher app `is_sy01()` → any PixArt ring (SY01 + SR16).
+
+## Risks
+- Same as SY01: no rollback, a crashing image needs SWD.
+- Unknown: SR16 PPG / accel parts (SpO2 needs red + IR: maybe not the HX3918 setup).
+
+## Decompile test of 2.5.5 (2026-12-08): PASS
+- Full table: `re/address_map.md`. Tools: `tools/fwmatch.py` (validate / map), `thumbdis.py`,
+  `callers.py`, `extra.py` (conda env `sy01-patch`, + numpy). No Ghidra needed so far.
+- Reference images in `ref_fw/` (git-ignored): SY01 30330200 **2.5.9** (from
+  `getOtaListByModel?model=30330200`, sum16 0x3BCF = friend's) + our SY01 2.1.4.
+- All 48 addresses of the SY01 LibRing patch found in 2.5.5 (42 cross-checked from two
+  references, 5 conflicts settled by hand, 6 build-script items).
+- SR16 2.5.5 is a sibling of SY01 2.5.9: same GATT table bytes, same layout offsets, same
+  HX3918 + accel drivers, free scratch RAM above the stack.
+- Next: `SR16/patch/` = copy of SY01/patch with these addresses (+ verify.py stubs), build
+  stage 1 (`LibRing_SR16_7A2`), Unicorn gates, then a live test with the user's OK.
+
+## Display (2026-12-08)
+- Online: **nothing** documented (no teardown, no FCC photos, no repo).
+- Found in 2.5.5: **charlieplexed LED matrix**, 5 cells × 5×7 = 175 LEDs, 14 GPIOs, 1 LED at a time.
+- Framebuffer 0x20002C9C (1 byte per dot). Details + full LED map: re/display.md.
+
+## Stage 1 (2026-12-08)
+- `patch/` = port of SY01/patch: build + all Unicorn gates **PASS** (patch/README.md).
+  - 2.5.5 quirks: 0x0BC0 service kept (LibRing at 0x48); stock B002/0BC1 notify without CCCD.
+- Live, read-only `info`: the PixArt OTA receiver answers (`23 -> 0e092300 370238023a d371`:
+  boot record tag not ASCII, factory value?). Ring RSSI -70..-78 on the charger.
+- Laptop BlueZ has the SR16 **bonded** (Paired: yes). Phone not on adb.
+- LIVE (user OK, 4 flashes, ~140 s each, RSSI ~-73 on the charger):
+  1. 2.5.0 -> **stock 2.5.5** (`--ver 2.5.5`): boots, tag "2.5.5", sum16 0x7536. 2.5.0 is gone.
+  2. -> **stage 1**: adv name **LibRing_SR16_7A2**; diag ping 'S6' OK, HX3918 0x27, accel addr 0x18;
+     banks **0x1E000 / 0x4F000** (= SY01, stride 0x31000); battery 4406 mV, charging, 100 %;
+     GATT: LibRing 128-bit service at 0x48, HID gone; one connection held 62 s, 20/20 pings.
+  3. -> stock 2.5.5 again (name "SR16"): the way back works from our firmware.
+  4. -> **stage 1** again: the ring is left on stage 1 (name, ping, battery re-checked).
+- First `info` after a flash may say "link closed": rescan, then retry.
+
+### Button bug on stage 1 (found + fixed 2026-12-08)
+- Symptom (user): button presses blink the screen; the mode doesn't change; sometimes a blinking "0".
+  Animation, charging screen and red PPG LED while charging: OK.
+- Bisect (live, button tested by the user each time):
+  - stock 2.5.5: good, connected or not. Stage 1 without the adv hook: **good**.
+  - adv hook without the RAM name write: bad. Adv hook passing the stock data through: **good**.
+- **Cause:** the scan response buffer at 0x20002062 is only **26 B** (a stock struct starts at
+  0x2000207C, used by 0x1001C774..0x1001CB6C). Our SY01 scan response was 29 B
+  (manufacturer data 11 + 128-bit UUID 18): it overwrote 3 bytes of that struct.
+  - Adv buffer 0x20002043 is 31 B: our 21 B (flags + name) fit.
+- **Fix:** scan response = 0xFFFF manufacturer data only (11 B). No 128-bit UUID: the apps find
+  rings by name. verify.py `boot_adv` now fills 0x2000207C with a pattern and checks it stays.
+- Not the cause: advertising restarts ~40/min (stock does the same), stack depth, RAM name write.
+- Fixed stage 1 flashed + re-flashed over itself: name LibRing_SR16_7A2, button good (user).
+- Debug build options kept: `--skip-hook adv`, `--adv-passthru`, `--no-ram-name`.
+- Phone camera (adb, Samsung camera app + `screenrecord`) looks at the ring screen: I can record it.
+- Next: stage 2 (accel stream), stage 3 (PPG).
