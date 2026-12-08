@@ -52,6 +52,7 @@ CALLEE = (UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
 
 # SR16 2.5.5 RAM (sr16_patch255.c)
 BLE_CONN, SR_LEN, REP_TBL_PTR = 0x2000202D, 0x20002032, 0x20002034
+CONN_RETRY = 15                     # CONN_RETRY_DROPS in the patch
 SR_MAX, SR_GUARD = 26, 0x2000207C   # scan response buffer 0x20002062: 26 B, then a stock struct
 BATT_PCT, BATT_MV, BATT_CHG = 0x200021CF, 0x200021D0, 0x200022E2
 ACC_STATE, ACC_CTX = 0x20002430, 0x200025E0
@@ -73,6 +74,7 @@ S_GET_ADDR, S_SET_ADV, S_READ_RSP, S_ATT_READ, S_ATT_WRITE = 0x1001E8FC, 0x1001E
 S_GET_MTU, S_NOTIFY, S_ACC_MODE = 0x1001B35C, 0x1001416C, 0x10003498
 S_T_CREATE, S_T_START, S_T_STOP = 0x10011250, 0x100112E0, 0x1001137C
 S_HX_W, S_HX_R, S_HX_INIT, S_HX_MODE, S_DELAY, S_CONN = 0x100037A4, 0x10003756, 0x1001681A, 0x100184B8, 0x1001E274, 0x1001EA1C
+S_GPIO_READ = 0x100164D8      # (pin) -> 0/1; touch button = GPIO 10
 LIB = 0x48                   # first LibRing handle (0x0BC0 kept at 0x42-0x47)
 STATE = B.STATE_ADDR
 MAGIC = 0x59583342
@@ -228,7 +230,7 @@ def make_sim(img: bytes, connected: bool = True) -> tuple[Emu, dict]:
     e = Emu(img)
     sim: dict[str, Any] = {"mtu": 185, "hx": {0x00: 0x27}, "fifo": bytearray(), "hx_w": [], "hx_r": [],
                            "notify": [], "notify_busy": 0, "read_rsp": [], "adv": [], "acc_mode": [],
-                           "timer_create": [], "timer_start": [], "timer_stop": [], "hx_init": 0,
+                           "timer_create": [], "timer_start": [], "timer_stop": [], "hx_init": 0, "btn": 0,
                            "stock_read": 0, "stock_write": 0, "stock_tick": 0, "acc_tick": 0,
                            "ota_rx": [], "in_timer_cb": False, "i2c_in_cb": 0, "start_fail": 0,
                            "conn_param": []}
@@ -325,6 +327,7 @@ def make_sim(img: bytes, connected: bool = True) -> tuple[Emu, dict]:
         S_DELAY: ret_only, S_HX_TICK_CALLEE: count("stock_tick"), F_OTA_RX: ota_rx,
         F_OTA_FF03: ret_only,
         S_CONN: lambda e_: sim["conn_param"].append(struct.unpack("<4H", e_.rd(e_.arg(0), 8))),
+        S_GPIO_READ: lambda e_: sim["btn"] if e_.arg(0) == 10 else 0,
     })
     # live values
     e.wr(BLE_CONN, bytes([1 if connected else 0]))
@@ -629,7 +632,48 @@ def gate_hooks_abi(img: bytes) -> dict:
                    primask=pm, allowed=gen, label=f"hx gate {off:#x}")
         e.site(B.H_HX_TICK, primask=pm, allowed=gen, label="hx tick")
         n += 13
+        if B.H_CONN_A in B.hooks_for(STAGE):
+            # stock slow-interval requests: skipped while a sensor streams, else passed on
+            slow = (150, 153, 0, 500)
+            for streaming in (0, 1):
+                e.wr(STATE + ST["acc_streaming"], bytes([streaming]))
+                for off in (B.H_CONN_A, B.H_CONN_B):
+                    e.wr(S_DATA, struct.pack("<4H", *slow))
+                    k = len(sim["conn_param"])
+                    e.site(off, regs={UC_ARM_REG_R0: S_DATA}, primask=pm, allowed=gen, label=f"conn gate {off:#x}")
+                    got = sim["conn_param"][k:]
+                    check(got == ([] if streaming else [slow]), f"conn gate {off:#x} streaming {streaming}: {got}")
+                    n += 1
+            e.wr(STATE + ST["acc_streaming"], b"\x00")
     return {"site_runs": n}
+
+
+def gate_button(img: bytes) -> dict:
+    """Touch button (GPIO 10) as the SR08: read = level; stage 2+: 1-byte notify on each change."""
+    e, sim = make_sim(img)
+    g = parse_gatt(img)
+    slot = next(i for i, r in enumerate(g["rep"]) if r[1] == 0x553D)
+    cccd = g["rep"][slot][3]
+    main_step(e, 2)
+    check(not sim["notify"], "button notified without a subscription")
+    sim["btn"] = 1
+    main_step(e, 2)
+    check(not sim["notify"], "button notified without a subscription (pressed)")
+    sim["btn"] = 0
+    main_step(e, 2)
+    ev_cccd(e, cccd, 1)
+    if STAGE < 2:
+        return {"stage": STAGE, "notify": "off (no main loop hook)"}
+    got = []
+    for lvl in (1, 1, 0, 1, 0):
+        sim["btn"] = lvl
+        n = len(sim["notify"])
+        main_step(e)
+        got.append([d for _s, d in sim["notify"][n:]])
+    want = [[b"\x01"], [], [b"\x00"], [b"\x01"], [b"\x00"]]
+    check(got == want, f"button notifications {got} != {want}")
+    check(all(s_ == slot for s_, _d in sim["notify"]), "button notified on another slot")
+    return {"edges": 4}
 
 
 def gate_acc(img: bytes) -> dict:
@@ -653,8 +697,8 @@ def gate_acc(img: bytes) -> dict:
     main_step(e)
     check(e.st("acc_streaming") == 1 and e.st("acc_hw_fast") == 1, "not streaming after main step")
     check(sim["acc_mode"] == [1], f"accel mode calls {sim['acc_mode']}")
-    check(sim["timer_stop"] == [ACC_TIMER] and sim["timer_start"][-1][:2] == (ACC_TIMER, 6554),
-          f"accel timer not set to 200 ms: {sim['timer_stop']} {sim['timer_start']}")
+    check(sim["timer_stop"] == [ACC_TIMER] and sim["timer_start"][-1][:2] == (ACC_TIMER, 655),
+          f"accel timer not set to 20 ms: {sim['timer_stop']} {sim['timer_start']}")
     check(e.u8(ACC_CTX + 0x18) == 0, "decimation not disabled")
     check(sim["conn_param"] == [(6, 8, 0, 400)], f"fast connection interval not requested: {sim['conn_param']}")
     # a FIFO batch through the real reader: stub the SC7A20 reads
@@ -707,11 +751,11 @@ def gate_acc(img: bytes) -> dict:
     check(dropped > 0 and e.st("conn_press") == dropped and e.st("acc_count") == 12,
           f"drops not counted for the interval: drops +{dropped} press {e.st('conn_press')}")
     # threshold + alternation (pressure set directly)
-    e.wr(STATE + ST["conn_press"], bytes([49]))
+    e.wr(STATE + ST["conn_press"], bytes([CONN_RETRY - 1]))
     main_step(e, 2)
-    check(len(sim["conn_param"]) == 1 and e.st("conn_press") == 49,
+    check(len(sim["conn_param"]) == 1 and e.st("conn_press") == CONN_RETRY - 1,
           f"re-request below the threshold: {sim['conn_param']}")
-    e.wr(STATE + ST["conn_press"], bytes([50]))
+    e.wr(STATE + ST["conn_press"], bytes([CONN_RETRY]))
     main_step(e)
     check(sim["conn_param"][-1] == (12, 24, 0, 400) and len(sim["conn_param"]) == 2,
           f"no Apple-safe re-request after drops: {sim['conn_param']}")
@@ -899,7 +943,8 @@ def gate_ota_path(img: bytes) -> dict:
 GATES = [("static", lambda s, i, y: gate_static(s, i, y)), ("gatt", lambda s, i, y: gate_gatt(s, i, y)),
          ("boot_adv", lambda s, i, y: gate_boot_adv(i)), ("hooks_abi", lambda s, i, y: gate_hooks_abi(i)),
          ("acc_stream", lambda s, i, y: gate_acc(i)), ("ppg_stream", lambda s, i, y: gate_ppg(i)),
-         ("gatt_rw", lambda s, i, y: gate_gatt_rw(i)), ("ota_path", lambda s, i, y: gate_ota_path(i))]
+         ("gatt_rw", lambda s, i, y: gate_gatt_rw(i)), ("ota_path", lambda s, i, y: gate_ota_path(i)),
+         ("button", lambda s, i, y: gate_button(i))]
 
 
 def run_gates(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:

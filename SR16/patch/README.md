@@ -25,6 +25,14 @@ ring left on stage 1. Details: ../NOTES.md.
 **SR16 scan response max 26 B** (stock struct at 0x2000207C): ours is the 11 B manufacturer
 data only, no 128-bit UUID. 29 B broke the button (fixed 2026-12-08, user-tested).
 
+## Stages
+
+| Stage | Adds | Status |
+|---|---|---|
+| 1 | LibRing service, name, battery, diagnostics | live OK |
+| 2 | 50 Hz accelerometer (20 ms timer), touch button notify, stock slow-interval gate | live OK, on the ring |
+| 3 | PPG (HX3918) | gates PASS, 44 B below 0x2F000, not flashed |
+
 Debug variants (output name gets a suffix): `--skip-hook adv` (stock advertising),
 `--adv-passthru` (stock data, counted), `--no-ram-name` (RAM name left alone).
 

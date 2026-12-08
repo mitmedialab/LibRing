@@ -63,9 +63,10 @@ STOCK_DELTAS = (0x70, 0x0B, 0x41, 0xFA)
 # SR16 2.5.5 sites (SY01 2.1.4 site in the comment), see ../re/address_map.md
 H_BOOT, H_ADV, H_READ, H_WRITE, H_LOOP, H_DISC, H_CCCD = 0x1C176, 0x0AA3A, 0x0ACD6, 0x0AD32, 0x1C224, 0x0AC48, 0x0AC2A
 H_ACC_TICK, H_ACC_TAP, H_HX_WREG, H_HX_RREG, H_HX_BURST, H_HX_TICK = 0x06370, 0x05766, 0x1965A, 0x18D12, 0x16D1C, 0x1D670
+H_CONN_A, H_CONN_B = 0x0ACA4, 0x0F228   # SR16 only: stock slow-interval requests
 STAGE_HOOKS = {
     1: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD),
-    2: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD, H_LOOP, H_ACC_TICK, H_ACC_TAP),
+    2: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD, H_LOOP, H_ACC_TICK, H_ACC_TAP, H_CONN_A, H_CONN_B),
 }
 HOOKS = {
     H_BOOT: (0x1DAB4, "trampoline_boot"),            # [0x1AD32] main(): before advertising starts
@@ -75,7 +76,9 @@ HOOKS = {
     H_LOOP: (0x0D234, "trampoline_main_loop"),       # [0x1ADD0] main loop
     H_DISC: (0x1FC24, "trampoline_disconnect"),      # [0x0C0BC] event 4
     H_CCCD: (0x20420, "trampoline_cccd"),            # [0x0C09E] event 0x2000
-    H_ACC_TICK: (0x05280, "trampoline_acc_tick"),    # [0x09668] accel timer callback
+    H_ACC_TICK: (0x05280, "trampoline_acc_tick"),
+    H_CONN_A: (0x1EA1C, "trampoline_conn_gate"),     # (SR16) event 0x8000: 187.5 ms request
+    H_CONN_B: (0x1EA1C, "trampoline_conn_gate"),     # (SR16) 0x1000F200: 125/187.5 ms request    # [0x09668] accel timer callback
     H_ACC_TAP: (bytes.fromhex("5a48417a"), "trampoline_acc_tap"),  # [0x0847A] ldr r0,=0x200025E0; ldrb r1,[r0,#9]
     H_HX_WREG: (0x037A4, "trampoline_hx_wreg_gate"), # [0x1847E] HX write reg
     H_HX_RREG: (0x03756, "trampoline_hx_read_gate"), # [0x17B82] HX read reg

@@ -65,10 +65,14 @@
 #define STATE_ADDR           0x20007DC0u
 
 #define ACC_SLOTS            12u
-#define CONN_RETRY_DROPS     50u   /* accel samples dropped before asking the host again */
+#define CONN_RETRY_DROPS     15u   /* accel samples dropped before asking the host again (SR16: 15,
+                                    * 50 left Chrome on Linux slow ~5 s at the stream start) */
 #define CMD_SLOTS            9u
 #define ACC_TICKS_500MS      16384u      /* stock 500 ms @ 32768 Hz */
-#define ACC_TICKS_200MS      6554u       /* 200 ms @ 32768 Hz (~10 samples @ 50 Hz) */
+#define ACC_TICKS_FAST       655u        /* 20 ms @ 32768 Hz: ~1 sample per FIFO read, evenly spaced like
+                                            * the SR08, with a 40 ms hole ~2/s (timer vs sensor clock).
+                                            * 200 ms: bursts of 10 (jerky apps). 15 / 10 ms: the stock tick
+                                            * work starves the main loop, the stream stops (live 2026-12-08) */
 #define PPG_TICKS_100MS      3277u       /* 100 ms @ 32768 Hz (matches LibRing poll) */
 #define HX_I2C_ADDR8         0x88u
 
@@ -119,6 +123,7 @@ typedef void     (*fn_hx_i2c_write_t)(uint32_t dev8, uint32_t reg, uint32_t len,
 typedef void     (*fn_hx_i2c_read_t)(uint32_t dev8, uint32_t reg, uint32_t len, uint8_t *buf);
 typedef void     (*fn_void_t)(void);
 typedef void     (*fn_conn_param_t)(const uint16_t *min_max_lat_to);
+typedef uint32_t (*fn_gpio_read_t)(uint32_t pin);
 typedef void     (*fn_u32_t)(uint32_t);
 
 #define STOCK_GET_BLE_ADDR   ((fn_get_addr_t)0x1001E8FDu)      /* [0x1001FA11] */
@@ -137,6 +142,8 @@ typedef void     (*fn_u32_t)(uint32_t);
 #define STOCK_HX_INIT        ((fn_void_t)0x1001681Bu)          /* [0x10016E3F] */
 #define STOCK_HX_SET_MODE    ((fn_u32_t)0x100184B9u)           /* [0x10018B05] */
 #define STOCK_DELAY_MS       ((fn_u32_t)0x1001E275u)           /* [0x1001F32D] */
+#define STOCK_GPIO_READ      ((fn_gpio_read_t)0x100164D9u)     /* (pin) -> 0/1, input register (SR16) */
+#define BTN_GPIO             10u                               /* touch button: GPIO 10 IRQ cb 0x1002AFF4 */
 #define STOCK_CONN_PARAM     ((fn_conn_param_t)0x1001EA1Du)    /* {min, max, latency, timeout}: L2CAP update request (as FUN_1000F214) */
 
 typedef struct __attribute__((packed)) {
@@ -164,7 +171,7 @@ typedef struct {
     uint8_t  reg28_cur;          /* +0x12 (1) tracked HX3918 reg 0x28 (phase 2 current) */
     uint8_t  acc_want;           /* +0x13 (1) 1 when ACC CCCD subscribed */
     uint8_t  acc_streaming;      /* +0x14 (1) 1 when 50 Hz tap active */
-    uint8_t  acc_hw_fast;        /* +0x15 (1) 0=500ms stock, 1=200ms fast, 2=pending 500ms recovery */
+    uint8_t  acc_hw_fast;        /* +0x15 (1) 0=500ms stock, 1=20ms fast, 2=pending 500ms recovery */
     uint8_t  acc_head;           /* +0x16 (1) 0..ACC_SLOTS-1 */
     uint8_t  acc_tail;           /* +0x17 (1) 0..ACC_SLOTS-1 */
     uint8_t  acc_count;          /* +0x18 (1) 0..ACC_SLOTS */
@@ -179,7 +186,9 @@ typedef struct {
     uint8_t  last_w[2];          /* +0x26 (2) last ACCEPTED PPG/CTRL write for GATT readback */
     uint16_t ppg_sent;           /* +0x28 (2) delivered PPG packets */
     uint16_t acc_sent;           /* +0x2A (2) delivered ACC notifications */
-    uint8_t  opt_timer_node[28]; /* +0x2C (28) -> 0x48 (stock app_timer_t is 26 B) */
+    uint8_t  opt_timer_node[26]; /* +0x2C (26) -> 0x46 (stock timer: fields up to +0x19, SR16 0x10011250) */
+    uint8_t  btn_last;           /* +0x46 (1)  touch button level last notified (GPIO 10, 1 = touched) */
+    uint8_t  btn_spare;          /* +0x47 (1) */
     uint8_t  cmd_q[CMD_SLOTS][2];/* +0x48 (18) -> 0x5A (pure 2-byte write FIFO, never TX-blocked) */
     uint8_t  conn_fast;          /* +0x5A (1)  bits 1:0 interval requested while streaming (0 none,
                                   *  1 = 7.5-10 ms, 2 = 15-30 ms Apple-safe), bits 7:2 re-requests (sat) */
@@ -197,6 +206,7 @@ typedef struct {
 } patch03b_state_t;
 
 _Static_assert(offsetof(patch03b_state_t, opt_owned) == 4u, "opt_owned must stay at offset 4");
+_Static_assert(offsetof(patch03b_state_t, cmd_q) == 0x48u, "cmd_q must stay at offset 0x48");
 _Static_assert(sizeof(patch03b_state_t) == 256u, "patch03b_state_t must be 256 bytes");
 
 /* Forward declarations for Sector 47 on-demand sensor routines */
@@ -514,6 +524,20 @@ uint32_t patch_adv_passthru(uint8_t *adv_buf, uint32_t adv_len, uint8_t *sr_buf,
     return STOCK_SET_ADV_DATA(adv_buf, adv_len, sr_buf, sr_len);
 }
 
+/* HOOK_CONN_SLOW (stage 2+): the stock firmware asks for a slow connection interval once per
+ * connection (event 0x8000 -> 187.5 ms, 0x1000ACA4; 0x1000F200 -> 125/187.5 ms). 187.5 ms
+ * allows ~5 notifications/s: while a sensor streams, skip it (live 2026-12-08: 5 s at ~5/s,
+ * ~5 s after each connection, until CONN_RETRY_DROPS re-requested a fast interval). */
+SEC46_USED
+void patch_conn_gate(const uint16_t *p) {
+    patch03b_state_t *st = get_state();
+    ensure_init(st);
+    if (st->acc_streaming || st->ppg_active) {
+        return;
+    }
+    STOCK_CONN_PARAM(p);
+}
+
 /* HOOK_ATT_READ: LibRing dynamic reads (CCCDs, ACC, BTN, BATT Format 0x02, PPG) */
 SEC46_USED
 void patch_att_read(uint32_t r0, uint32_t r1) {
@@ -555,7 +579,7 @@ void patch_att_read(uint32_t r0, uint32_t r1) {
         return;
     }
     if (chr_uuid == UUID16_BTN_CHAR) {
-        buf[0] = 0u;
+        buf[0] = (uint8_t)STOCK_GPIO_READ(BTN_GPIO);
         STOCK_ATT_READ_RSP(1u, buf);
         return;
     }
@@ -812,6 +836,15 @@ void patch_main_step(void) {
         process_cleanup_main(st);
     }
 
+    /* Touch button, as the SR08: 1 byte (1 = touched) on every change, while subscribed.
+     * The stock UI keeps the button (modes, display). */
+    uint8_t btn = (uint8_t)STOCK_GPIO_READ(BTN_GPIO);
+    if (btn != st->btn_last) {
+        if ((read_rep_cccd(SLOT_LIBRING_BTN) & 1u) == 0u || STOCK_NOTIFY_SLOT(SLOT_LIBRING_BTN, 1u, &btn) != 0u) {
+            st->btn_last = btn;   /* else: notify busy, retry at the next pass */
+        }
+    }
+
     /* Fast idle return inside Sector 46 when no sensor or recovery work is active */
     if (!st->acc_want && !st->acc_streaming && (st->acc_hw_fast == 0u || (did_cleanup & CLEANUP_ACC))
         && !st->ppg_want && !st->ppg_active && st->cmd_count == 0u && st->fe_count == 0u
@@ -1043,7 +1076,7 @@ static uint8_t enter_acc_50hz_main(patch03b_state_t *st) {
         void *acc_tmr = *FLASH_ACC_TIMER_PP;
         if (acc_tmr != NULL) {
             STOCK_TIMER_STOP(acc_tmr);
-            if (STOCK_TIMER_START(acc_tmr, ACC_TICKS_200MS, NULL) == 0u) {
+            if (STOCK_TIMER_START(acc_tmr, ACC_TICKS_FAST, NULL) == 0u) {
                 if (STOCK_TIMER_START(acc_tmr, ACC_TICKS_500MS, NULL) != 0u) {
                     st->acc_hw_fast = 0u;
                 } else {
@@ -1466,7 +1499,7 @@ static void sensor_step_active_main(patch03b_state_t *st) {
      * host for 7.5-10 ms (50 Hz accel + 10 Hz PPG packets of several LL fragments); back to
      * 30-50 ms when both streams stop. The host may refuse (Apple: min >= 15 ms) or lose the
      * request (seen with Chrome on Linux, at the link setup): while accel samples keep being
-     * dropped (CONN_RETRY_DROPS, ~1 s at 50 Hz), ask again, alternating 7.5-10 ms and an
+     * dropped (CONN_RETRY_DROPS, ~0.3 s at 50 Hz), ask again, alternating 7.5-10 ms and an
      * Apple-safe 15-30 ms. Streaming works in every case, slower. */
     uint8_t streaming = (uint8_t)(st->acc_streaming || st->ppg_active);
     uint8_t want = 0u;
@@ -1570,6 +1603,16 @@ void trampoline_main_loop(void) {
         "bl    patch_main_step\n"
         "pop   {r4, pc}\n"
         ".ltorg\n"
+    );
+}
+
+/* HOOK_CONN_SLOW (SR16 0x1000ACA4, 0x1000F228), replacing `bl conn_param(p)` (return unused) */
+TRAMPOLINE
+void trampoline_conn_gate(void) {
+    __asm__ volatile(
+        "push  {r4, lr}\n"
+        "bl    patch_conn_gate\n"
+        "pop   {r4, pc}\n"
     );
 }
 
