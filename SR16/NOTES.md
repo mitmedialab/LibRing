@@ -318,3 +318,25 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   BlueZ connects, resolves services, the ring drops the link after ~5 s; same with
   `bluetoothctl connect`. Suspect: BlueZ's HID (hog) plugin on the stock HID service. Not tested
   (needs root): bluetoothd without the input plugin.
+
+## Hold gestures, reboot, bulk read, clock (2026-12-09 evening, LIVE)
+
+- **Triple tap replaced** (user's TODO): a press that **began on the stock time page (page id 1 at
+  0x200021E3)** and lasts >= 200 display calls or >= 2 s turns the app on; `press = 255` so the same
+  hold can't exit it. Live: app on after ~1.5 s and kept on through a 27 s hold.
+- Stock page ids (taps from page 1): 1 -> 0x1B -> 0x11 -> 0x04 -> 0x05 -> 0x12 -> 0x0F (charge screen) -> 1.
+- **Display call rate varies**: ~130/s, but ~19/s during some simulated holds; and during a long
+  (simulated) hold the stock idle count rises, the screen turns off after ~5 s and the display hook
+  stops. So timers in the display hook are unreliable.
+- **Stock clock = seconds since 2000 (local), u32 at 0x20002448**, ticks 1/s, **reset at every
+  reboot** (flash, AIRCR) to ~773755200 (2024-07-08): this is why the time got lost (NOTES said it
+  survived OTA reboots: wrong). `make start`/`make flash` now set it (`make time` alone).
+- **10 s hold = reboot** from the main loop (`app_main_step`, runs with the screen off too):
+  `hold0` (app state +111) = 0x80 | seconds & 0x7F at press start; >= 10 s -> `sys_reset()`
+  (AIRCR SYSRESETREQ). Live: link lost after 10-11 s, clock back to its boot value, app off.
+  (sys_reset ends with a CPUID spin: with a plain `for(;;)` clang drops the code after the call,
+  which broke the emulator stub.)
+- **Bulk read `[A4, a, b]`** + Control Point read: up to 128 B (MTU - 1) from ROM (a bits 6:5 = 0),
+  RAM (1) or mapped flash (2); offset = ((a & 0x1F) << 8 | b) << 6. `sr16_libring.py dump ADDR
+  START LEN FILE`: 32 KB of RAM in 168 s (was ~1 h with 6-B peeks).
+- The laptop adapter got stuck again after many connect/scan cycles: `bluetoothctl power off/on`.

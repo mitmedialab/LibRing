@@ -224,6 +224,8 @@ static void restore_acc_timer_main(patch03b_state_t *st);
 static uint8_t enter_acc_50hz_main(patch03b_state_t *st);
 static void release_hx_main(patch03b_state_t *st);
 static void diag_reply(patch03b_state_t *st, uint8_t *out_buf);
+static void bulk_reply(patch03b_state_t *st);
+void sys_reset(void);
 
 /* stage 4 app state, raw view for the always-on accel hooks (struct app_state_t further down) */
 #define APP_ADDR             0x20007EC0u
@@ -619,6 +621,10 @@ void patch_att_read(uint32_t r0, uint32_t r1) {
     }
 
     if (chr_uuid == UUID16_CTRL_POINT) {
+        if (st->diag_op & 0x80u) {          /* after [A4, a, b]: a memory block */
+            bulk_reply(st);
+            return;
+        }
         diag_reply(st, buf);
         STOCK_ATT_READ_RSP(8u, buf);
         return;
@@ -701,6 +707,12 @@ void patch_att_write(uint32_t uuid16, uint32_t len, const uint8_t *data) {
         }
         if (uuid16 == UUID16_CTRL_POINT && len == 3u && data[0] == 0xA2u && PATCH_STAGE >= 4) {
             app_set(data[1] == 1u);   /* stage 4: [A2, 1, 0] app owns the screen, [A2, 0, 0] stock UI */
+            return;
+        }
+        if (uuid16 == UUID16_CTRL_POINT && len == 3u && data[0] == 0xA4u) {
+            /* bulk read request (read-only): the next Control Point read returns the block */
+            st->diag_op = (uint8_t)(0x80u | (data[1] & 0x7Fu));
+            st->diag_arg = data[2];
             return;
         }
         if (uuid16 == UUID16_CTRL_POINT && len == 3u && data[0] == 0xA0u) {
@@ -942,6 +954,34 @@ void patch_main_step(void) {
     }
 
     sensor_step_active_main(st);
+}
+
+/* Bulk memory read (Control Point [A4, a, b], then a read): a = region << 5 | offset bits 13..9,
+ * b = offset bits 8..1 ... in 64-byte units: offset = ((a & 0x1F) << 8 | b) << 6. Regions: 0 mask ROM
+ * (0x0, 64 KB), 1 RAM (0x20000000, 32 KB), 2-3 flash as mapped (0x10000000, 512 KB). Returns up
+ * to 128 B (MTU - 1), fewer at the region end, none past it. Read-only: the RSSI hunt, ROM study. */
+SEC46_NOINLINE
+static void bulk_reply(patch03b_state_t *st) {
+    uint32_t a = st->diag_op & 0x7Fu;
+    uint32_t reg = a >> 5;
+    uint32_t off = (((a & 0x1Fu) << 8) | st->diag_arg) << 6;
+    uint32_t base = 0x10000000u, size = 0x80000u;
+    if (reg == 0u) {
+        base = 0x00000000u;
+        size = 0x10000u;
+    } else if (reg == 1u) {
+        base = 0x20000000u;
+        size = 0x8000u;
+    }
+    uint32_t n = 128u;
+    uint32_t mtu = STOCK_GET_MTU();
+    if (mtu < n + 1u)
+        n = mtu > 1u ? mtu - 1u : 0u;
+    if (off >= size)
+        n = 0u;
+    else if (off + n > size)
+        n = size - off;
+    STOCK_ATT_READ_RSP(n, (const uint8_t *)(uintptr_t)(base + off));
 }
 
 /* Control Point diagnostics (was the RWFit "A0" command hook in the 2.5.9 patch): the host
@@ -1931,10 +1971,11 @@ typedef void (*fn_delay_t)(uint32_t n);
 #define APP_PRESS_WAIT       255u        /* press: ignore the button until released */
 #define APP_PAUSE_FRAMES     810u        /* ~30 s without touch or tilt: pause (screen off, accel slow) */
 #define APP_MOVE             650         /* accel change counted as activity: |dx|+|dy|+|dz| raw (~0.08 g) */
-#define TAP_MIN              2u          /* triple tap, in display calls (~133/s): press 15..400 ms, */
-#define TAP_MAX              53u         /* 3 presses within ~1.5 s, screen on, app off */
-#define TAP_WINDOW           200u
-#define TAP_WAKE_IDLE        3u          /* idle count (s) last seen before a wake */
+#define START_CALLS          200u        /* hold on the time page: app on after 200 display calls (~1.5 s), */
+#define TIME_PAGE            1u          /* stock page id (0x200021E3) of the time/date page */
+#define START_SECONDS        2u          /* or 2 s by the stock clock (1-2 s) */
+#define RESET_SECONDS        10u         /* 10-11 s hold: reboot */
+#define RAM_SECONDS          ((volatile uint32_t *)0x20002448u)   /* stock seconds counter (ticks 1/s) */
 #define RAM_SCREEN_ON        ((volatile uint8_t *)0x200022E2u)  /* set by 0x10010D98 */
 typedef void (*fn_press_t)(uint32_t kind);
 #define STOCK_PRESS_EVENT    ((fn_press_t)0x1001D9A1u)  /* 0 short, 1 long (touch poll 0x10019768) */
@@ -1956,11 +1997,12 @@ typedef struct {
                               *      low nibble first (= the 4-bit animation frame format) */
     int16_t  acc[3];         /* +104 latest accelerometer sample (raw), while the app is on */
     uint8_t  acc_n;          /* +110 samples received (wraps) */
-    uint8_t  pad2;
+    uint8_t  hold0;          /* +111 main loop: 0x80 | stock seconds & 0x7F when the button went down, 0 = up */
     uint8_t  vars[LR_VARS_SIZE];  /* +112 (136) */
     union {                  /* +248 (8) */
         struct { int16_t ref[3]; uint16_t idle; } on;   /* app on: accel at the last activity, frames since */
-        struct { uint8_t taps, win, len, last, idle; } off;   /* app off: triple-tap detector (display calls) */
+        struct { uint8_t len, page0, t0, pad[5]; } off;   /* app off: press length (display calls, sat 255),
+                                  *  page when it began, stock seconds (low byte) when it began */
     } u;
 } app_state_t;
 _Static_assert(sizeof(app_state_t) == 256u, "app state is 256 bytes");
@@ -2030,7 +2072,7 @@ static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen o
     app_state_t *a = app_state();
     if (on == 2u) {
         a->magic = 0u;
-        a->u.off.taps = a->u.off.win = a->u.off.len = a->u.off.last = a->u.off.idle = 0u;
+        a->u.off.len = a->u.off.page0 = 0u;
         return;
     }
     if (!on) {
@@ -2041,8 +2083,10 @@ static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen o
         return;
     }
     uint8_t *p = (uint8_t *)a;
+    uint8_t h = a->hold0;                       /* a hold in progress keeps counting (reboot) */
     for (uint32_t i = 4u; i < sizeof(app_state_t); i++)
         p[i] = 0u;
+    a->hold0 = h;
     a->ink = LR_MAX;
     a->wake = 1u;
     a->magic = APP_MAGIC;
@@ -2053,6 +2097,19 @@ static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen o
  * wakes the UI (0x10010D30) or turns the screen on (0x1001FB04), as a real long press does. */
 static void app_main_step(void) {
     app_state_t *a = app_state();
+    /* ~10 s hold = reboot, from the main loop (the display hook stops when the stock turns the
+     * screen off during a hold); stock seconds counter, 1 s resolution: 10-11 s */
+    if (patch_touch_read(BTN_GPIO) == 0u) {
+        a->hold0 = 0u;
+    } else {
+        uint8_t now = (uint8_t)(*RAM_SECONDS & 0x7Fu);
+        if (a->hold0 == 0u) {
+            a->hold0 = (uint8_t)(0x80u | now);
+        } else if ((((uint32_t)now - a->hold0) & 0x7Fu) >= RESET_SECONDS) {
+            a->hold0 = 0u;
+            sys_reset();
+        }
+    }
     if (a->magic == APP_MAGIC && a->wake) {
         a->wake = 0u;
         if (*RAM_SCREEN_ON == 0u)
@@ -2088,10 +2145,9 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
         } else if (btn) {
             if (++a->press >= APP_LONG_FRAMES) {
                 a->magic = 0u;                  /* long press: stock UI back at once */
-                a->u.off.taps = a->u.off.win = 0u;
-                a->u.off.len = 255u;            /* still pressed: too long to be a tap at the release */
-                a->u.off.last = 1u;
-                a->u.off.idle = 0u;
+                a->u.off.len = 255u;            /* still held: can't start the app again */
+                a->u.off.page0 = 0u;
+                a->u.off.t0 = 0u;
                 STOCK_LED_IDLE();
                 return;
             }
@@ -2134,37 +2190,36 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
     a->cell = (uint8_t)(c + 1u >= 5u ? 0u : c + 1u);
 }
 
-/* App off, screen on: 3 short taps within ~1.5 s turn the app on again (the stock UI also sees
- * them as page changes; the app takes the screen right after). Counted in display calls. */
-SEC46_NOINLINE static void tap_detect(app_state_t *a) {   /* runs while the app is off: always-on part */
-    uint8_t b = (uint8_t)(patch_touch_read(BTN_GPIO) != 0u);   /* not lr_button: app code may sit in sector 47 */
-    uint16_t idle = *RAM_UI_IDLE;           /* stock: seconds since the last touch, screen off at ~5 */
-    uint8_t was = a->u.off.idle;
-    a->u.off.idle = (uint8_t)(idle > 255u ? 255u : idle);
-    if (was >= TAP_WAKE_IDLE && idle < was) {   /* a wake: the display didn't run during a short waking tap */
-        if (!b) {
-            a->u.off.taps = 1u;
-            a->u.off.win = a->u.off.len = a->u.off.last = 0u;
-            return;
-        }
-    }
-    if (a->u.off.taps && ++a->u.off.win > TAP_WINDOW)
-        a->u.off.taps = a->u.off.win = 0u;
-    if (b) {
-        if (a->u.off.len < 255u)
-            a->u.off.len++;
-    } else if (a->u.off.last) {             /* release */
-        if (a->u.off.len >= TAP_MIN && a->u.off.len <= TAP_MAX) {
-            if (++a->u.off.taps >= 3u) {
-                app_set(1u);
-                return;
-            }
-        } else {
-            a->u.off.taps = a->u.off.win = 0u;
-        }
+/* App off, screen on (stock UI), counted in display calls (~133/s, the hook doesn't run with the
+ * screen off: a hold from screen off counts from the wake):
+ * - a press that began on the stock time page (page 1) and is held ~1.5 s turns the app on;
+ * - a hold of ~10 s reboots the ring (the stock has no reset on a long hold). */
+SEC46_USED void sys_reset(void) {
+    __asm__ volatile("dsb" ::: "memory");
+    *(volatile uint32_t *)0xE000ED0Cu = 0x05FA0004u;   /* AIRCR SYSRESETREQ */
+    __asm__ volatile("dsb" ::: "memory");
+    while (*(volatile uint32_t *)0xE000ED00u != 0u) {   /* CPUID, never 0: waits for the reset (a */
+    }                                                   /* plain for(;;) lets clang drop the code after the call) */
+}
+
+SEC46_NOINLINE static void off_detect(app_state_t *a) {   /* always-on part */
+    if (patch_touch_read(BTN_GPIO) == 0u) {   /* not lr_button: app code may sit in sector 47 */
         a->u.off.len = 0u;
+        return;
     }
-    a->u.off.last = b;
+    uint8_t now = (uint8_t)*RAM_SECONDS;
+    if (a->u.off.len == 0u) {                   /* press start */
+        a->u.off.page0 = *RAM_PAGE;
+        a->u.off.t0 = now;
+    }
+    uint8_t held = (uint8_t)(now - a->u.off.t0);   /* whole seconds (display call rates vary: 19-130/s) */
+    if (a->u.off.len < 255u) {
+        a->u.off.len++;
+        if (a->u.off.page0 == TIME_PAGE && (a->u.off.len >= START_CALLS || held >= START_SECONDS)) {
+            app_set(1u);
+            a->press = APP_PRESS_WAIT;          /* the same hold must not exit the app again */
+        }
+    }
 }
 
 SEC46_USED
@@ -2181,11 +2236,11 @@ void patch_display(void) {
             a->u.on.idle = 0u;
         } else {
             a->magic = 0u;                  /* off, screen on again (count reset): stock UI */
-            a->u.off.taps = a->u.off.win = a->u.off.len = a->u.off.last = 0u;
+            a->u.off.len = a->u.off.page0 = 0u;
         }
     }
     if (a->magic != APP_MAGIC) {
-        tap_detect(a);
+        off_detect(a);
         if (a->magic != APP_MAGIC)
             STOCK_DISPLAY();
         return;

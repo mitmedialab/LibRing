@@ -14,7 +14,7 @@ GIFFLAGS ?=
 APP      ?= main.c
 BIN      := ../patch/build/sr16_libring_255_s4.bin
 
-.PHONY: all build flash start stop noanim scan anim map
+.PHONY: all build flash start stop time noanim scan anim map
 all: build
 
 # GIF given: always convert it (a file-date rule kept an older anim.h when the GIF was older).
@@ -53,6 +53,10 @@ map:
 
 start:
 	python3 ../tools/sr16_libring.py app $(RING) on
+	python3 ../tools/sr16_libring.py time $(RING) || echo "clock not set: make time"   # a reboot resets the ring clock
+
+time:
+	python3 ../tools/sr16_libring.py time $(RING)
 
 stop:
 	python3 ../tools/sr16_libring.py app $(RING) off

@@ -335,11 +335,43 @@ def show_ppg(d):
     return f"ppg seq {d[0]:3} n {d[1]:2} fifo {d[2]:2} led {d[3]} rate {int.from_bytes(d[16:18], 'little') / 100} Hz len {len(d)}"
 
 
+REGION_BASE = {0: 0x00000000, 1: 0x20000000, 2: 0x10000000}   # bulk read regions (A4)
+
+
+async def bulk(L, addr, n):
+    """Read n bytes from ROM (0x0..0xFFFF), RAM (0x20000000..) or mapped flash (0x10000000..) with
+    the Control Point bulk read [A4, a, b] (64-byte aligned blocks, up to 128 B per read)."""
+    reg = 1 if addr >= 0x20000000 else 2 if addr >= 0x10000000 else 0
+    out = b""
+    a0 = addr - REGION_BASE[reg]
+    off = a0 & ~63
+    while off < a0 + n:
+        u = off >> 6
+        await L.write(H["CTRL"], bytes([0xA4, reg << 5 | (u >> 8) & 0x1F, u & 0xFF]))
+        r = await L.read(H["CTRL"])
+        if not r:
+            break
+        out += r
+        off += len(r)
+    skip = a0 - (a0 & ~63)
+    return out[skip:skip + n]
+
+
+async def cmd_dump(addr, start, n, path):
+    import time
+    t = time.time()
+    async with Link(addr) as L:
+        data = await bulk(L, start, n)
+    open(path, "wb").write(data)
+    print(f"{len(data)} B from {start:#x} in {time.time() - t:.1f} s -> {path}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg", "both", "time", "app", "flashmap"])
+    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg", "both", "time", "app", "flashmap", "dump"])
     ap.add_argument("addr")
-    ap.add_argument("seconds", nargs="?", default="10", help="SECONDS, or on|off for app")
+    ap.add_argument("seconds", nargs="?", default="10", help="SECONDS, or on|off for app, or START for dump")
+    ap.add_argument("extra", nargs="*", help="dump: LENGTH FILE")
     a = ap.parse_args()
     load_handles()
     if a.cmd == "diag":
@@ -352,6 +384,8 @@ def main():
         asyncio.run(stream_both(a.addr, float(a.seconds)))
     elif a.cmd == "flashmap":
         asyncio.run(cmd_flashmap(a.addr, None if a.seconds == "10" else a.seconds))
+    elif a.cmd == "dump":
+        asyncio.run(cmd_dump(a.addr, int(a.seconds, 0), int(a.extra[0], 0), a.extra[1]))
     elif a.cmd == "app":
         asyncio.run(cmd_app(a.addr, a.seconds))
     elif a.cmd == "time":

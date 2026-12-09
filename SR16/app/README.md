@@ -48,8 +48,12 @@ make noanim                         # back to the LibRing demo
 The app keeps running after the BLE disconnect; a long press (~1.5 s) gives the screen back to the
 stock UI.
 
-**Back to the app from the stock UI: triple tap** (3 short taps within ~1.5 s, screen on). If the
-screen is off, wake it the stock way first (hold until it lights), then triple tap.
+**Back to the app from the stock UI: hold ~2 s on the time page** (the first page when the screen
+wakes). From screen off: hold until the time shows, keep holding ~2 s more. The hold that starts
+the app doesn't exit it again (it is ignored until released).
+
+**Reboot: hold ~10 s** (from anywhere; the app exits after 1.5 s, keep holding). A reboot resets
+the ring clock: `make start` (also run by `make flash`) or `make time` sets it again.
 
 **Power pause:** after ~30 s with no touch and no tilt, the app pauses: screen off the stock way,
 accelerometer back to the stock 2 per second. The next screen wake (long press) resumes the app
