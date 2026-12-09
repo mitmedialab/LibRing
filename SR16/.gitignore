@@ -3,3 +3,4 @@ stock_fw/
 build/
 __pycache__/
 ref_fw/
+recordings/

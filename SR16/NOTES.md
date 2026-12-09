@@ -162,5 +162,32 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - Live: 49-50 samples/s, gaps 10-30 ms; 90 s stable; user: gesture recognition "good enough",
   button seen in the app.
 - **Open:** 1 reboot in ~6 min of streaming (diag reads during the stream, not reproduced in 3 × 60 s).
-- Stage 3 (PPG) builds and passes the gates but is only 44 B below the 0x2F000 limit: not flashed yet.
+- Stage 3 (PPG) passed the gates at 44 B below the 0x2F000 limit; with the camera-test additions it is
+  **196 B over**: needs slimming before it can be flashed.
 - Next: stage 3 (PPG), SR16 in the apps (flasher skip, PPG settings).
+
+## Camera tests + simulated touch (2026-12-08, live on the ring)
+- Tool: `tools/ringcam.py` + `tools/README_ringcam.md`. Phone camera app + `adb screenrecord`,
+  BLE script on the same clock, video analysis (display on, glitches, red PPG LED).
+- Patch additions (stage 2): Control Point `A1 lvl 00` = simulated touch (hooks the 2 stock reads of
+  GPIO 10: 0x1001976C poll, 0x1002AFF8 IRQ callback; rising edge runs the callback 0x1002AFF4 from
+  the main loop); `A0 op arg` op 2..23 = RAM peek (6 B). Stage 2 ends 284 B below 0x2F000.
+- **scrcpy camera is a trap** on the Note 10+: image stale after ~0.5 s (noisy, looks live).
+- Stock touch logic (all checked live, real and simulated touches give the same RAM traces):
+  - poll 0x10019768 every ~0.1 s; > 20 ticks = long press; events -> 0x1001D9A0(0 short / 1 long).
+  - 0x200022E2 = screen on, 0x200022E7 = UI awake, 0x2000235A = 2 (setting; screen saver?).
+  - Screen off: tap ignored, long press = time, then date. Screen on: tap = next page
+    (steps "0", "STEP", battery "86"), tap on the last page = off.
+  - **On the charger** (0x200022D4 = charge state, 2 here; 0 off the charger): tap ignored,
+    long press = **charge screen** (battery icon + "100"), taps don't change it.
+    Cause: the charger task 0x1001F740 calls 0x1000DB78 every tick; it reads the charger detector
+    0x1001F6DC (ADC, 0 none / 1-2 plugged, debounced) and, while plugged and awake, redraws the charge
+    page (0x1001F260 -> page 0x0F via the page setter 0x1001A434; page id at 0x200021E3).
+- **Charger test mode** (live OK): while a simulated touch is in use, the 6 calls of 0x1001F6DC return
+  0 ("no charger"). The stock unplug handling runs (charge state 2 -> 0, screen wakes with the time),
+  then the full UI works on the charger: time, date, steps, STEP, battery, HR, SPO2.
+  `A1 FF 00` or a disconnection = virtual plug-in: charge screen again, state back to 2.
+  First try (hooking the 21 reads of 0x1000E110 instead) only made the charge screen time out.
+- **Open:** going to the SPO2 page in test mode dropped the BLE link (no reboot: ring clock kept
+  running; the accel stream was on). Check if the same happens off the charger / without the stream.
+- Ring clock not set (shows ~14:4x at 19:5x local time).
