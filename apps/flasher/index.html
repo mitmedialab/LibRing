@@ -143,7 +143,7 @@
       <li><b>Stock rings</b> (never updated) only take the image of their model: the page tries the 2026 rings' image (0x4C), then the older one (0x17).</li>
       <li>After an update, a ring keeps its address. Its name is <code>LibRing_SR08_XXX</code> (XXX: the end of its address): rings named <code>LibRing_XX</code> (older firmware) get the longer name, with the same last 2 digits.
         A ring that had a <b>factory address</b> (stock rings, a few old ones) gets a new address and name: add it again.
-        SR16 rings (<code>LibRing_SR16_XXX</code>) are updated too (PixArt OTA, about 3 min): on Chrome for Linux, update them right after loading the page. SY01 rings are not updated here.</li>
+        SR16 rings (<code>LibRing_SR16_XXX</code>, and stock rings named <code>SR16</code>) are updated too (PixArt OTA, about 3 min; a stock SR16 must run firmware 2.5.5, and comes back as <code>LibRing_SR16_XXX</code>; on Chrome for Linux a stock SR16 refuses the browser: install it once with <code>make flash</code>): on Chrome for Linux, update them right after loading the page. SY01 rings are not updated here.</li>
       <li><b>Battery and signal</b>: read over a short connection when a ring is added (<b>Refresh info</b> reads them again).
         The <b>firmware version</b> shows before an update only in browsers that pass the rings' advertisements to the page (not Android Chrome, not Chrome on Linux).
         The <b>address</b> is hidden by every browser: only its end (in the ring's name) is shown; <code>make scan</code> shows it all.</li>
@@ -409,9 +409,10 @@ function imagesFor(ring) {
 const rings = new Map(); // device.id -> ring
 let busy = false, stopRequested = false;
 
-// PixArt rings (LibRing_SR16_XXX, LibRing_SY01_XXX): another chip, PixArt OTA instead of SUOTA
-// (see SY01/, SR16/). Only the SR16 has release images.
-const pixartRing = (name) => (/^LibRing_(SR16|SY01)_/i.exec(name || '') || [])[1]?.toUpperCase() || null;
+// PixArt rings (LibRing_SR16_XXX, LibRing_SY01_XXX, and stock SR16 rings, named "SR16..."): another
+// chip, PixArt OTA instead of SUOTA (see SY01/, SR16/). Only the SR16 has release images.
+const pixartRing = (name) => (/^LibRing_(SR16|SY01)_/i.exec(name || '') || [])[1]?.toUpperCase()
+  || (/^SR16/i.test(name || '') ? 'SR16' : null);
 
 function ringKindFromName(name) {
   if (!name) return null;
@@ -628,7 +629,7 @@ $('add').onclick = async () => {
     let device;
     try {
       device = await bt.requestDevice({
-        filters: [{ services: [SUOTA_SERVICE] }, { namePrefix: 'LibRing' }, { namePrefix: 'SR08' }],
+        filters: [{ services: [SUOTA_SERVICE] }, { namePrefix: 'LibRing' }, { namePrefix: 'SR08' }, { namePrefix: 'SR16' }],
         optionalServices: [SUOTA_SERVICE, LIBRING_SERVICE, PIXART_SERVICE],
         optionalManufacturerData: [VERSION_COMPANY_ID],
         ...(exclude.length ? { exclusionFilters: exclude } : {}),
@@ -953,9 +954,14 @@ async function pixartFlashOne(ring) {
       setStatus(ring, v.ok ? '<span class="pill ok">✓ updated</span> and running' :
         '<span class="pill ok">✓ updated</span> <span class="muted">(not seen after the reboot yet: give it a few seconds)</span>', 'done');
       log(`${ring.name}: updated${v.ok ? ', reconnected after the reboot' : ''}`);
+      if (v.ok && ring.device.name && ring.device.name !== ring.name) { ring.name = ring.device.name; render(ring); } // SR16 -> LibRing_SR16_XXX
       return true;
     } catch (e) {
       log(`${ring.name}: ${e.message}`);
+      if (ring.kind === 'stock' && e.name === 'NotFoundError') { // tested on Chrome for Linux, 2026-12-09
+        setStatus(ring, '<span class="pill warn">not started</span> This stock SR16 drops the connection before its update service shows (it asks for pairing). Install LibRing once from a computer: <code>cd SR16/app && make flash</code>. Nothing was written.', 'failed');
+        return false;
+      }
       if (e instanceof NoNotifyError) {
         setStatus(ring, '<span class="pill warn">not started</span> Reload the page, then press <b>Update</b> (nothing was written).', 'failed');
         return false;

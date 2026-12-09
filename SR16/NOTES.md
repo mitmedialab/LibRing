@@ -277,3 +277,22 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   ignore the button until released, so the waking long press does not exit the app at once).
 - **Library API static in the patch** (`LR_API static`): functions an app doesn't use are dropped
   (fluid: patch 9504 -> 8444 B with the new code).
+
+## Night tests 2026-12-09: stock install from the browser, RSSI, advertising, flasher speed
+
+- **Stock SR16 in the web flasher** (Chrome 158, Linux): the chooser finds it (filter `SR16`),
+  but the update fails: "No Services matching UUID ff00". BlueZ connects, then the stock ring drops
+  the link within ~3 s (it is a HID ring and asks for pairing); `bluetoothctl pair` ->
+  AuthenticationFailed. The flasher now says so and points to `make flash` (nothing written).
+  Not tried: Android / macOS Chrome. Ring restored with `make flash` (sy01_ota.py path still fine
+  on a stock ring: 2.5.5 flashed and replaced again tonight).
+- **RSSI**: the stock image never reads RSSI (no HCI 0x1405, no strings). RAM 0x20000000-0x800
+  dumped 5x over 20 min (connected, ring still): only 2 bytes change, none RSSI-like. The link
+  layer's state is elsewhere (ROM). Peeks give ~9 B/s: a whole-RAM dump = ~1 h.
+  Next ideas: a diag op that reads ROM (0x0-0xFFFF) to disassemble the link layer, or a faster
+  "changed bytes" RAM scan done on the ring.
+- **Advertising**: report gaps are multiples of ~626 ms (BlueZ drops reports whose signal is
+  unchanged) -> stock interval ~625 ms (SR08 LibRing: 100 ms). Already low power.
+- **Flasher speed**: the SR16 image is the whole firmware (~192 KB vs ~61 KB on the SR08). The
+  ring sets 100 B chunks with an ack after each (PRN 1): ~2000 round trips of ~65 ms = ~130 s.
+  Overrunning the ack hangs the ring. Faster = a shorter connection interval during the update.
