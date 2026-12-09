@@ -94,6 +94,51 @@ void lr_anim(const uint8_t *data, const uint8_t *delay, int frames, int bits) {
     st[0]++;
 }
 
+/* One delta+RLE frame (tools/gif2ring.py delta_rle): XORed onto the screen (apply) or skipped.
+ * 1 bit: XOR bytes are columns (bit y = dot y toggles 0 <-> 15); 4 bits: packed screen bytes. */
+static const uint8_t *anim_delta(const uint8_t *p, int bits, int apply) {
+    int n = bits == 1 ? LR_W : SCREEN_BYTES, i = 0;
+    uint8_t *s = lr_screen4();
+    while (i < n) {
+        unsigned t = *p++;
+        if (t < 0x80u) {
+            i += (int)t + 1;
+            continue;
+        }
+        for (unsigned k = (t & 0x7Fu) + 1u; k; k--, i++) {
+            unsigned d = *p++;
+            if (!apply)
+                continue;
+            if (bits == 1) {
+                for (int y = 0; y < LR_H; y++)
+                    if (d >> y & 1u)
+                        lr_grey(i, y, lr_get(i, y) ^ LR_MAX);
+            } else {
+                s[i] ^= (uint8_t)d;
+            }
+        }
+    }
+    return p;
+}
+
+void lr_anim_rle(const uint8_t *data, const uint8_t *delay, int frames, int bits) {
+    uint8_t *st = lr_anim_state();
+    if (st[1]) {
+        st[1]--;
+        return;
+    }
+    if (st[0] >= frames)
+        st[0] = 0;
+    if (st[0] == 0)
+        lr_clear();                          /* frame 0 = delta from a blank screen */
+    const uint8_t *p = data;
+    for (int k = 0; k < st[0]; k++)          /* find frame st[0] (no table: saves flash) */
+        p = anim_delta(p, bits, 0);
+    anim_delta(p, bits, 1);
+    st[1] = (uint8_t)(delay[st[0]] - 1u);
+    st[0]++;
+}
+
 void lr_bitmap(const uint8_t *cols, int n) {
     for (int x = 0; x < n && x < LR_W; x++)
         put_col(x, cols[x]);

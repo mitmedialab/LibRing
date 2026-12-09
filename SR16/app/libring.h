@@ -36,6 +36,9 @@ void lr_bitmap(const uint8_t *cols, int n);  /* n columns, bit 0 = top row (same
 void lr_draw_frame(const uint8_t *p, int bits);  /* bits 1: 25 columns (bit 0 = top row);
                                                   * bits 4: 88 bytes, 2 dots/byte, row by row, low nibble first */
 void lr_anim(const uint8_t *data, const uint8_t *delay, int frames, int bits);
+void lr_anim_rle(const uint8_t *data, const uint8_t *delay, int frames, int bits);  /* compressed
+                                              * (ANIM_RLE 1): draws on the screen as it is, so nothing
+                                              * else should draw while it plays */
                                              /* call from app_loop: plays the frames in a loop
                                               * (tools/gif2ring.py writes them into anim.h) */
 

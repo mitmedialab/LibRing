@@ -71,4 +71,6 @@ One character = one 5 x 7 cell, so 5 characters fit; longer text scrolls.
    cell scans/s, same as the stock scan). `lr_millis()` ~ `lr_frame() * 37` until a real clock.
 3. (done: grey levels, 16 per dot; brightness byte 0x2000235A = 1/2/3 -> stock on-time 1/10/20)
 4. (done: GIF -> `anim.h` with `make flash GIF=...`) Next: upload animations over BLE (web app).
-5. Compress frames (RLE / deltas) to fit more in flash.
+5. (done 2026-12-09, emulator-checked: compressed playback = raw playback, 150/150 frames) Frames are
+   **delta + run-length** compressed when smaller (`gif2ring.py --rle auto|on|off`, `lr_anim_rle()`):
+   bounce 400 -> 144 B, scrolling text 1000 -> 787 B; the wave (every dot changes) stays raw.

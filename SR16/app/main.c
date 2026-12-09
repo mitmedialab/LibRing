@@ -15,7 +15,11 @@ void app_setup(void) {
 
 void app_loop(void) {
 #if ANIM_FRAMES
+#if ANIM_RLE
+    lr_anim_rle(anim_data, anim_delay, ANIM_FRAMES, ANIM_BITS);
+#else
     lr_anim(anim_data, anim_delay, ANIM_FRAMES, ANIM_BITS);
+#endif
     return;
 #endif
     struct vars *v = lr_vars();
