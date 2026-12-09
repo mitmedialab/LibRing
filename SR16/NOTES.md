@@ -206,3 +206,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   accel 49.5/s (max gap 45 ms), PPG 9.6/s (max gap 120 ms). Simulated touch, charger test mode,
   stock HR + SPO2 pages all OK on stage 3; PPG still streams after the stock SpO2 measurement.
 - Next: SR16 in the web apps (flasher skip, PPG settings), PPG with a finger.
+
+## App structure (2026-12-08, started)
+- `app/`: main.c + libring.h/.c + 5x7 font (X11 public domain, 1 char per cell). Not linked yet,
+  nothing flashed. Plan and next steps: app/README.md.
