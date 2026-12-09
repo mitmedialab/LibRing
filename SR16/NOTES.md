@@ -296,3 +296,20 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - **Flasher speed**: the SR16 image is the whole firmware (~192 KB vs ~61 KB on the SR08). The
   ring sets 100 B chunks with an ack after each (PRN 1): ~2000 round trips of ~65 ms = ~130 s.
   Overrunning the ack hangs the ring. Faster = a shorter connection interval during the update.
+
+## Stock SR16 first install from Android Chrome (2026-12-09 afternoon, LIVE)
+
+- **Works**: Galaxy Note 10+ (Android 12), Chrome 158, local flasher served via `adb reverse`:
+  chooser lists "SR16", Update -> V0.8 written in ~2.3 min, rebooted, reconnected as LibRing
+  ("updated and running", battery read). Then `make flash` put the latest build back + clock set.
+  (The row keeps the name "SR16": Android caches device.name.)
+- Chrome DevTools on Android can't answer the device chooser (no DeviceAccess events): tap it via
+  adb (`uiautomator dump` fails while the chooser is up; use a screenshot for coordinates).
+- **Stock radio-off flag** `0x200022E7` (read by 0x1000E268): after a disconnect the stock restarts
+  advertising only if it is set, else radio off (0x1001F69C -> ROM 0x2FFC). Set by 0x10010D78
+  (wake from screen off, 0x10010D30), cleared by 0x10010D24 (power-off routine 0x10010CDC, called
+  from the battery/charger state machine). Adv start = 0x10013E10 (interval 125*8 = 1000 units).
+- Today the stock ring looked silent for ~30 min to the laptop (bleak + bluetoothctl, after
+  `bluetoothctl block`/unblock), while the user's phone saw it after a wake from screen off; a
+  restart of the laptop's Bluetooth fixed the laptop side. Don't trust one scanner alone.
+- Flashing stock firmware loses the ring clock: run `sr16_libring.py time ADDR` after.

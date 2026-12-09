@@ -143,7 +143,7 @@
       <li><b>Stock rings</b> (never updated) only take the image of their model: the page tries the 2026 rings' image (0x4C), then the older one (0x17).</li>
       <li>After an update, a ring keeps its address. Its name is <code>LibRing_SR08_XXX</code> (XXX: the end of its address): rings named <code>LibRing_XX</code> (older firmware) get the longer name, with the same last 2 digits.
         A ring that had a <b>factory address</b> (stock rings, a few old ones) gets a new address and name: add it again.
-        SR16 rings (<code>LibRing_SR16_XXX</code>, and stock rings named <code>SR16</code>) are updated too (PixArt OTA, about 3 min; a stock SR16 must run firmware 2.5.5, and comes back as <code>LibRing_SR16_XXX</code>; on Chrome for Linux a stock SR16 refuses the browser: install it once with <code>make flash</code>): on Chrome for Linux, update them right after loading the page. SY01 rings are not updated here.</li>
+        SR16 rings (<code>LibRing_SR16_XXX</code>, and stock rings named <code>SR16</code>) are updated too (PixArt OTA, about 3 min; a stock SR16 must run firmware 2.5.5, and comes back as <code>LibRing_SR16_XXX</code>; first install: Chrome on Android works; Chrome for Linux doesn't, use <code>make flash</code>): on Chrome for Linux, update them right after loading the page. SY01 rings are not updated here.</li>
       <li><b>Battery and signal</b>: read over a short connection when a ring is added (<b>Refresh info</b> reads them again).
         The <b>firmware version</b> shows before an update only in browsers that pass the rings' advertisements to the page (not Android Chrome, not Chrome on Linux).
         The <b>address</b> is hidden by every browser: only its end (in the ring's name) is shown; <code>make scan</code> shows it all.</li>
@@ -959,7 +959,7 @@ async function pixartFlashOne(ring) {
     } catch (e) {
       log(`${ring.name}: ${e.message}`);
       if (ring.kind === 'stock' && e.name === 'NotFoundError') { // tested on Chrome for Linux, 2026-12-09
-        setStatus(ring, '<span class="pill warn">not started</span> This stock SR16 drops the connection before its update service shows (it asks for pairing). Install LibRing once from a computer: <code>cd SR16/app && make flash</code>. Nothing was written.', 'failed');
+        setStatus(ring, '<span class="pill warn">not started</span> This stock SR16 drops the connection before its update service shows (it asks for pairing). Use Chrome on Android for the first install (tested), or from a computer: <code>cd SR16/app && make flash</code>. Nothing was written.', 'failed');
         return false;
       }
       if (e instanceof NoNotifyError) {
