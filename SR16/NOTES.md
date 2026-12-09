@@ -207,6 +207,8 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   stock HR + SPO2 pages all OK on stage 3; PPG still streams after the stock SpO2 measurement.
 - Next: SR16 in the web apps (flasher skip, PPG settings), PPG with a finger.
 
-## App structure (2026-12-08, started)
-- `app/`: main.c + libring.h/.c + 5x7 font (X11 public domain, 1 char per cell). Not linked yet,
-  nothing flashed. Plan and next steps: app/README.md.
+## App structure: stage 4 (2026-12-08, LIVE, ring left on it)
+- `app/`: main.c + libring.h/.c + 5x7 font (X11 public domain, 1 char per cell).
+- Stage 4 = stage 3 + app: hook of `bl 0x1001A660` in the display timer IRQ (0x10020F8A); the app
+  scans the framebuffer itself while on (Control Point A2). Camera: "LibRing" scrolls.
+- The stock screen timeout still turns the display off (~8 s after the tap). Details: app/README.md.

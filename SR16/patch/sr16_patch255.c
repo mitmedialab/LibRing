@@ -223,6 +223,11 @@ static uint8_t enter_acc_50hz_main(patch03b_state_t *st);
 static void release_hx_main(patch03b_state_t *st);
 static void diag_reply(patch03b_state_t *st, uint8_t *out_buf);
 
+#if PATCH_STAGE >= 4
+static void app_set(uint32_t on);
+#else
+static inline void app_set(uint32_t on);
+#endif
 static inline patch03b_state_t *get_state(void) {
     return (patch03b_state_t *)STATE_ADDR;
 }
@@ -357,6 +362,7 @@ void patch_boot_init(void) {
     st->magic = PATCH_MAGIC;
     st->reg18_per_l = 0x00u;
     st->reg19_per_h = 0x05u;
+    app_set(0u);   /* stage 4: never resume the app after a reset (RAM survives a crash) */
 }
 
 SEC46_USED
@@ -380,7 +386,8 @@ void patch_on_disconnect(void) {
     st->led_off_mask = 0u;
     st->conn_fast = 0u;
     st->conn_press = 0u;
-    st->sim_touch = 0u;   /* back to the real touch pin */
+    st->sim_touch = 0u;
+    app_set(0u);   /* back to the real touch pin */
     if (st->opt_owned || st->ppg_timer_running) {
         st->cleanup_req |= CLEANUP_PPG;
     }
@@ -677,6 +684,10 @@ void patch_att_write(uint32_t uuid16, uint32_t len, const uint8_t *data) {
                 }
             }
             st->sim_touch = v;
+            return;
+        }
+        if (uuid16 == UUID16_CTRL_POINT && len == 3u && data[0] == 0xA2u && PATCH_STAGE >= 4) {
+            app_set(data[1] == 1u);   /* stage 4: [A2, 1, 0] app owns the screen, [A2, 0, 0] stock UI */
             return;
         }
         if (uuid16 == UUID16_CTRL_POINT && len == 3u && data[0] == 0xA0u) {
@@ -1818,3 +1829,93 @@ void trampoline_hx_tick_gate(void) {
         ".ltorg\n"
     );
 }
+
+/* ---------------------------------------------------------------- stage 4: app (app/main.c)
+ * The display timer interrupt (0x10020F74, every 5th tick) calls the stock refresh 0x1001A660 (stock
+ * UI drawing + one cell scan). HOOK_DISPLAY replaces that call: while the app owns the screen, its
+ * own scan shows the framebuffer (one cell per call, stock led_on 0x1001A2CC = drive, on-time,
+ * release) and the stock UI is not drawn. Control Point [A2, 1, 0] = app on, [A2, 0, 0] = off;
+ * a disconnect turns it off. App RAM: 0x20007EC0 (above the patch state; still power-up noise on
+ * the live ring = never written by the stock code). */
+#if PATCH_STAGE >= 4
+#include "../app/libring.h"
+#define APP_ADDR             0x20007EC0u
+#define APP_MAGIC            0x41505031u /* 'APP1' */
+#define STOCK_DISPLAY        ((fn_void_t)0x1001A661u)
+#define STOCK_LED_IDLE       ((fn_void_t)0x1001A259u)
+typedef void (*fn_led_on_t)(uint32_t cell, uint32_t row, uint32_t col);
+#define STOCK_LED_ON         ((fn_led_on_t)0x1001A2CDu)
+#define APP_FB               ((volatile uint8_t *)0x20002C9Cu)
+
+typedef struct {
+    uint32_t magic;          /* +0  APP_MAGIC while on */
+    uint32_t frame;          /* +4 */
+    uint8_t  started;        /* +8  app_setup() done */
+    uint8_t  cell;           /* +9  next cell to scan */
+    uint8_t  pad[6];
+    uint8_t  vars[LR_VARS_SIZE]; /* +16 */
+} app_state_t;
+_Static_assert(sizeof(app_state_t) == 64u, "app state is 64 bytes");
+
+static inline app_state_t *app_state(void) { return (app_state_t *)APP_ADDR; }
+
+uint32_t lr_frame(void) { return app_state()->frame; }
+void *lr_vars(void) { return app_state()->vars; }
+int lr_button(void) { return (int)patch_touch_read(BTN_GPIO); }
+uint16_t lr_battery_mv(void) { return *RAM_BATT_MV; }
+
+#include "../app/libring.c"
+#include "../app/main.c"
+
+static void app_set(uint32_t on) {
+    app_state_t *a = app_state();
+    if (!on) {
+        a->magic = 0u;
+        return;
+    }
+    uint8_t *p = (uint8_t *)a;
+    for (uint32_t i = 4u; i < sizeof(app_state_t); i++)
+        p[i] = 0u;
+    a->magic = APP_MAGIC;
+}
+
+static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .text: may sit in sector 47 */
+    uint32_t c = a->cell;
+    if (!a->started) {
+        a->started = 1u;
+        app_setup();
+    }
+    if (c == 0u) {
+        a->frame++;
+        app_loop();
+    }
+    STOCK_LED_IDLE();
+    for (uint32_t row = 0u; row < LR_H; row++)
+        for (uint32_t col = 0u; col < 5u; col++)
+            if (APP_FB[row * LR_W + c * 5u + col] == 1u)
+                STOCK_LED_ON(c, row, col);
+    a->cell = (uint8_t)(c + 1u >= 5u ? 0u : c + 1u);
+}
+
+SEC46_USED
+void patch_display(void) {
+    app_state_t *a = app_state();
+    if (a->magic != APP_MAGIC) {
+        STOCK_DISPLAY();
+        return;
+    }
+    app_scan(a);
+}
+
+/* HOOK_DISPLAY (SR16 0x10020F8A), replacing `bl display_refresh()` in the display timer interrupt */
+TRAMPOLINE
+void trampoline_display(void) {
+    __asm__ volatile(
+        "push  {r4, lr}\n"
+        "bl    patch_display\n"
+        "pop   {r4, pc}\n"
+    );
+}
+#else
+static inline void app_set(uint32_t on) { (void)on; }
+#endif

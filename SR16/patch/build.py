@@ -51,6 +51,8 @@ SEC46_END = 0x2F000
 MAX_IMAGE_END = 0x30000
 STATE_ADDR = 0x20007DC0       # 256 B scratch above the stack (probed free on 2.5.9, same ROM)
 STATE_SIZE = 0x100
+APP_ADDR = 0x20007EC0         # stage 4 app state, 64 B (still power-up noise on the live ring: never written)
+APP_SIZE = 0x40
 
 # GATT tables: stock region (CCCD table .. value terminator), see re/ble_gatt.md
 GATT_START = 0x2B128
@@ -75,12 +77,16 @@ H_TOUCH_A, H_TOUCH_B = 0x1976C, 0x2AFF8  # SR16 only: stock touch pin reads (sim
 # Hooking the 21 charge-state reads (0x1000E110) instead was not enough: the charger task 0x1000DB78
 # redraws the charge page every tick while plugged and awake.
 H_CHARGER = (0x0DB7A, 0x1AB1E, 0x1C5E6, 0x1C680, 0x1C6B8, 0x1C6E0)
+# (SR16) display timer interrupt 0x10020F74: `bl 0x1001A660` (stock UI drawing + one cell scan).
+# Stage 4 only: the app (app/main.c) scans the framebuffer itself while it owns the screen.
+H_DISPLAY = 0x20F8A
 STAGE_HOOKS = {
     1: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD),
     2: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD, H_LOOP, H_ACC_TICK, H_ACC_TAP, H_CONN_A, H_CONN_B,
         H_TOUCH_A, H_TOUCH_B) + H_CHARGER,
 }
 HOOKS = {
+    H_DISPLAY: (0x1A660, "trampoline_display"),     # (SR16, stage 4) display refresh in the timer IRQ
     H_BOOT: (0x1DAB4, "trampoline_boot"),            # [0x1AD32] main(): before advertising starts
     H_ADV: (0x1E7EC, "trampoline_adv_set"),          # [0x0BEAE] adv build: set adv + scan rsp
     H_READ: (0x0A8C4, "trampoline_att_read"),        # [0x0C138] event 0x100 -> read handler
@@ -417,7 +423,8 @@ EXTRA_DEFINES: dict[str, int] = {}   # debug variants: extra -D flags
 
 def hooks_for(stage: int) -> dict:
     return {o: v for o, v in HOOKS.items()
-            if (stage >= 3 or o in STAGE_HOOKS[stage]) and o not in SKIP_HOOKS}
+            if (stage >= 3 or o in STAGE_HOOKS[stage]) and o not in SKIP_HOOKS
+            and (o != H_DISPLAY or stage >= 4)}
 
 
 def build(stock: bytes, stage: int = 3) -> tuple[bytes, dict, dict[str, int]]:
@@ -476,8 +483,8 @@ def build(stock: bytes, stage: int = 3) -> tuple[bytes, dict, dict[str, int]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", type=int, choices=(1, 2, 3), default=3,
-                    help="1: LibRing service + name + battery + diagnostics, 2: + accelerometer, 3: + PPG")
+    ap.add_argument("--stage", type=int, choices=(1, 2, 3, 4), default=3,
+                    help="1: LibRing service + name + battery + diagnostics, 2: + accelerometer, 3: + PPG, 4: + app (app/main.c)")
     ap.add_argument("--no-verify", action="store_true", help="skip verify.py (never for flashing)")
     ap.add_argument("--skip-hook", action="append", default=[], choices=("adv",),
                     help="debug variant: leave this hook site stock (adv: stock name/advertising)")

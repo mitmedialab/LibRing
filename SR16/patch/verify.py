@@ -209,6 +209,8 @@ class Emu:
         bad: list[tuple[int, int]] = []
         if allowed is not None:
             ok = allowed + [(STATE, STATE + B.STATE_SIZE), (sp - 0x300, sp + 0x40)]
+            if STAGE >= 4:
+                ok.append((B.APP_ADDR, B.APP_ADDR + B.APP_SIZE))
 
             def on_w(_u: Uc, _a: int, a: int, s: int, _v: int, _d: Any) -> None:
                 if not any(lo <= a and a + s <= hi for lo, hi in ok):
@@ -729,6 +731,50 @@ def gate_button(img: bytes) -> dict:
     return {"edges": 4, "simulated": 5, "peeks": 4}
 
 
+def gate_display(img: bytes) -> dict:
+    """Stage 4: the display IRQ hook calls the stock refresh unless the app owns the screen
+    (Control Point A2); then the app draws and exactly the framebuffer dots are lit, one cell per call."""
+    if STAGE < 4:
+        return {"stage": STAGE, "app": "off"}
+    e, sim = make_sim(img)
+    g = parse_gatt(img)
+    ctrl_h = next(vh for dh, p, vh, u in g["chars"] if u == B.UUID_CTRL)
+    FB, n = 0x20002C9C, {"stock": 0, "idle": 0}
+    led: list[tuple[int, int, int]] = []
+    e.stubs[0x1001A660] = lambda e: n.__setitem__("stock", n["stock"] + 1)
+    e.stubs[0x1001A258] = lambda e: n.__setitem__("idle", n["idle"] + 1)
+    e.stubs[0x1001A2CC] = lambda e: led.append((e.arg(0), e.arg(1), e.arg(2)))
+    fbw = [(FB, FB + 175)]
+    e.sec47.clear()
+    e.site(B.H_DISPLAY, allowed=[], label="display (app off)")
+    check(n["stock"] == 1 and not led, f"app off: stock refresh {n['stock']}, leds {len(led)}")
+    check(not e.sec47, f"display (app off) ran code at >= 0x2F000: {[hex(a) for a in e.sec47]}")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
+    seen = set()
+    for i in range(5 * 48):                         # 48 frames
+        del led[:]
+        e.site(B.H_DISPLAY, allowed=fbw, label="display (app on)")
+        fb = e.rd(FB, 175)
+        cell = i % 5
+        want = sorted((cell, r, c) for r in range(7) for c in range(5) if fb[r * 25 + cell * 5 + c] == 1)
+        check(sorted(led) == want, f"call {i}: lit {sorted(led)[:4]} != framebuffer {want[:4]}")
+        seen |= set(led)
+    check(n["stock"] == 1, "stock refresh ran while the app owns the screen")
+    check(n["idle"] == 5 * 48 and seen, f"app on: idle {n['idle']}, dots lit {len(seen)}")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x00\x00")
+    e.site(B.H_DISPLAY, allowed=[], label="display (app off again)")
+    check(n["stock"] == 2, "stock refresh not back after A2 00")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
+    e.site(B.H_DISC, label="disconnect")
+    e.site(B.H_DISPLAY, allowed=[], label="display (after disconnect)")
+    check(n["stock"] == 3, "app kept the screen after a disconnect")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
+    e.site(B.H_BOOT, label="boot")
+    e.site(B.H_DISPLAY, allowed=[], label="display (after boot)")
+    check(n["stock"] == 4, "app resumed after a reset")
+    return {"dots_lit": len(seen), "frames": 48}
+
+
 def gate_acc(img: bytes) -> dict:
     e, sim = make_sim(img)
     slot = img[B.GATT_START]  # count
@@ -999,7 +1045,7 @@ GATES = [("static", lambda s, i, y: gate_static(s, i, y)), ("gatt", lambda s, i,
          ("boot_adv", lambda s, i, y: gate_boot_adv(i)), ("hooks_abi", lambda s, i, y: gate_hooks_abi(i)),
          ("acc_stream", lambda s, i, y: gate_acc(i)), ("ppg_stream", lambda s, i, y: gate_ppg(i)),
          ("gatt_rw", lambda s, i, y: gate_gatt_rw(i)), ("ota_path", lambda s, i, y: gate_ota_path(i)),
-         ("button", lambda s, i, y: gate_button(i))]
+         ("display", lambda s, i, y: gate_display(i)), ("button", lambda s, i, y: gate_button(i))]
 
 
 def run_gates(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:

@@ -1,6 +1,14 @@
 # SR16 app: write ring code simply
 
-Status (2026-12-08): **API + font ready, not linked into the patch yet, nothing flashed.**
+Status (2026-12-08): **LIVE on the ring as stage 4**: `main.c` scrolls "LibRing" (camera frames:
+`first_libring_camera.png`). Build `cd ../patch && python3 build.py --stage 4`, flash with
+`sy01_ota.py flash ... --ver 2.5.5 --max-size 0x30000`, start with Control Point `A2 01 00`
+(`ringcam.py` script step `app on`). Off with `A2 00 00`, at disconnect and at boot.
+
+How it works: the display timer interrupt (0x10020F74) calls the stock refresh 0x1001A660 every 5th
+tick; stage 4 hooks that call. While the app is on, it scans the framebuffer itself (one cell per
+call, stock `led_on`) and calls `app_loop()` once per frame; the stock UI is not drawn.
+App RAM: 64 B at 0x20007EC0 (power-up noise on the live ring = unused). verify.py gate "display".
 
 | File | What |
 |---|---|
@@ -13,11 +21,10 @@ Status (2026-12-08): **API + font ready, not linked into the patch yet, nothing 
 One character = one 5 x 7 cell, so 5 characters fit; longer text scrolls.
 
 ## Next steps
-1. Link `app/*.c` into the patch build (sector 47, like the PPG code); call `app_loop` from `patch_main_step`.
-2. `lr_display_take()`: keep the stock scan (0x1001A7A8) running but stop the stock UI from redrawing
-   the framebuffer and from turning the screen off; a long press releases it.
-3. Test on the ring with `tools/ringcam.py` (camera reads the dots back).
-4. Grey levels: the scan lights one LED at a time with a fixed on-time (0x10019CC0): per-dot on-time
-   or frame-skipping (PWM over frames) would give a few levels.
-5. Animations: frames in flash from `make flash` (GIF -> columns tool), later uploaded over BLE.
-6. A `Makefile` with `make` / `make flash`.
+1. Keep the screen on while the app owns it (the stock timeout still stops the display timer
+   ~8 s after the last touch); long press = give the screen back.
+2. Measure the frame rate (camera) and give `lr_millis()`.
+3. Grey levels: the display timer period and the LED on-time both follow a mode byte (1/2/3,
+   0x10019CC0 = brightness?); per-dot on-time or PWM over frames.
+4. Animations: frames in flash from `make flash` (GIF -> columns tool), later uploaded over BLE.
+5. A `Makefile` with `make` / `make flash`.

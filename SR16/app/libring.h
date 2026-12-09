@@ -1,13 +1,15 @@
 /* libring.h -- the simple LibRing API for app code (main.c).
- * The patch (patch/sr16_patch255.c) calls app_setup() once and app_loop() from its main step.
- * Display: 25 x 7 dots (5 cells of 5 x 7), x = 0..24 left to right, y = 0..6 top to bottom.
- * While the app draws, the stock UI is muted; lr_display_release() (or a long press) gives it back.
- * STATUS: API + font ready, not linked into the patch yet (next step: hook the stock scan). */
+ * Built into the patch as stage 4 (patch/build.py --stage 4). The display timer interrupt calls
+ * app_setup() once, then app_loop() once per frame (5 cell scans), while the app owns the screen.
+ * Keep app_loop short (it runs in the display interrupt). No global/static variables: keep state in
+ * lr_vars() (48 bytes of RAM, zeroed when the app starts).
+ * Display: 25 x 7 dots (5 cells of 5 x 7), x = 0..24 left to right, y = 0..6 top to bottom. */
 #pragma once
 #include <stdint.h>
 
 #define LR_W 25
 #define LR_H 7
+#define LR_VARS_SIZE 48
 
 /* app entry points (write them in main.c) */
 void app_setup(void);
@@ -20,10 +22,9 @@ int  lr_char(int x, char c);                 /* draws one 5x7 glyph at column x;
 int  lr_text(int x, const char *s);          /* draws a string from column x; returns the end column */
 int  lr_text_width(const char *s);           /* 5 columns per character */
 void lr_bitmap(const uint8_t *cols, int n);  /* n columns, bit 0 = top row (same format as the font) */
-void lr_display_take(void);                  /* app owns the screen (stock UI muted) */
-void lr_display_release(void);               /* stock UI again */
 
-/* time + sensors (wrappers over the stock code / patch state) */
-uint32_t lr_millis(void);
-int      lr_button(void);                    /* 1 while the touch button is pressed */
+/* time, state, sensors */
+uint32_t lr_frame(void);                     /* frames since the app started */
+void    *lr_vars(void);                      /* LR_VARS_SIZE bytes of app RAM */
+int      lr_button(void);                    /* 1 while the touch button is touched */
 uint16_t lr_battery_mv(void);

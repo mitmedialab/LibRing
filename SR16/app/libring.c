@@ -46,3 +46,4 @@ void lr_bitmap(const uint8_t *cols, int n) {
     for (int x = 0; x < n && x < LR_W; x++)
         put_col(x, cols[x]);
 }
+/* lr_frame, lr_vars, lr_button, lr_battery_mv: in patch/sr16_patch255.c (they need the patch state) */

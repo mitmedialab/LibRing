@@ -201,6 +201,9 @@ async def run_script(L, script, t0, log):
         elif w[0] == "release":
             await touch(L, 0)
             ev("release")
+        elif w[0] == "app":               # app on|off: stage 4 app owns the screen (Control Point A2)
+            await L.write(S.H["CTRL"], bytes([0xA2, 1 if w[1] == "on" else 0, 0]))
+            ev(f"app {w[1]}")
         elif w[0] == "real":
             await L.write(S.H["CTRL"], b"\xa1\xff\x00")
             ev("real touch pin")
