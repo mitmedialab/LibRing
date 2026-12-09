@@ -733,31 +733,36 @@ def gate_button(img: bytes) -> dict:
 
 def gate_display(img: bytes) -> dict:
     """Stage 4: the display IRQ hook calls the stock refresh unless the app owns the screen
-    (Control Point A2); then the app draws and exactly the framebuffer dots are lit, one cell per call."""
+    (Control Point A2); then the app draws into its own buffer (never the stock framebuffer), exactly
+    its dots are lit, one cell per call, and the stock idle count is capped (no screen timeout)."""
     if STAGE < 4:
         return {"stage": STAGE, "app": "off"}
     e, sim = make_sim(img)
     g = parse_gatt(img)
     ctrl_h = next(vh for dh, p, vh, u in g["chars"] if u == B.UUID_CTRL)
-    FB, n = 0x20002C9C, {"stock": 0, "idle": 0}
+    COLS, IDLE, n = B.APP_ADDR + 16, 0x200021F8, {"stock": 0, "idle": 0}
     led: list[tuple[int, int, int]] = []
     e.stubs[0x1001A660] = lambda e: n.__setitem__("stock", n["stock"] + 1)
     e.stubs[0x1001A258] = lambda e: n.__setitem__("idle", n["idle"] + 1)
     e.stubs[0x1001A2CC] = lambda e: led.append((e.arg(0), e.arg(1), e.arg(2)))
-    fbw = [(FB, FB + 175)]
     e.sec47.clear()
+    e.mu.mem_write(IDLE, struct.pack("<H", 4))
     e.site(B.H_DISPLAY, allowed=[], label="display (app off)")
     check(n["stock"] == 1 and not led, f"app off: stock refresh {n['stock']}, leds {len(led)}")
+    check(struct.unpack("<H", e.rd(IDLE, 2))[0] == 4, "app off touched the idle count")
     check(not e.sec47, f"display (app off) ran code at >= 0x2F000: {[hex(a) for a in e.sec47]}")
     ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
     seen = set()
     for i in range(5 * 48):                         # 48 frames
         del led[:]
-        e.site(B.H_DISPLAY, allowed=fbw, label="display (app on)")
-        fb = e.rd(FB, 175)
+        e.mu.mem_write(IDLE, struct.pack("<H", 9 if i % 7 == 0 else 2))
+        e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (app on)")
+        cols = e.rd(COLS, 25)
         cell = i % 5
-        want = sorted((cell, r, c) for r in range(7) for c in range(5) if fb[r * 25 + cell * 5 + c] == 1)
-        check(sorted(led) == want, f"call {i}: lit {sorted(led)[:4]} != framebuffer {want[:4]}")
+        want = sorted((cell, r, c) for c in range(5) for r in range(7) if cols[cell * 5 + c] >> r & 1)
+        check(sorted(led) == want, f"call {i}: lit {sorted(led)[:4]} != app buffer {want[:4]}")
+        idle = struct.unpack("<H", e.rd(IDLE, 2))[0]
+        check(idle == (3 if i % 7 == 0 else 2), f"call {i}: idle count {idle}")
         seen |= set(led)
     check(n["stock"] == 1, "stock refresh ran while the app owns the screen")
     check(n["idle"] == 5 * 48 and seen, f"app on: idle {n['idle']}, dots lit {len(seen)}")

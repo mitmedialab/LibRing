@@ -211,4 +211,5 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - `app/`: main.c + libring.h/.c + 5x7 font (X11 public domain, 1 char per cell).
 - Stage 4 = stage 3 + app: hook of `bl 0x1001A660` in the display timer IRQ (0x10020F8A); the app
   scans the framebuffer itself while on (Control Point A2). Camera: "LibRing" scrolls.
-- The stock screen timeout still turns the display off (~8 s after the tap). Details: app/README.md.
+- The app draws into its own buffer (stock UI unseen: no stray "0") and caps the stock idle count
+  0x200021F8 at 3 (timeout at 5 in the UI tick 0x10019E28): no screen timeout. Details: app/README.md.

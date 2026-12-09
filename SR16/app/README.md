@@ -7,8 +7,12 @@ Status (2026-12-08): **LIVE on the ring as stage 4**: `main.c` scrolls "LibRing"
 
 How it works: the display timer interrupt (0x10020F74) calls the stock refresh 0x1001A660 every 5th
 tick; stage 4 hooks that call. While the app is on, it scans the framebuffer itself (one cell per
-call, stock `led_on`) and calls `app_loop()` once per frame; the stock UI is not drawn.
-App RAM: 64 B at 0x20007EC0 (power-up noise on the live ring = unused). verify.py gate "display".
+call, stock `led_on`) from the app's **own buffer** (`lr_cols()`, 1 byte per column), and calls
+`app_loop()` once per frame. The stock UI keeps drawing into its framebuffer, unseen (no stray "0").
+The stock screen timeout is held off: the UI tick 0x10019E28 counts idle ticks in 0x200021F8 and
+turns the screen off at 5 (0x1001ED6C); the app caps the count at 3 (camera: 22 s, no timeout,
+`libring_22s_no_timeout.png`). App RAM: 128 B at 0x20007EC0 (power-up noise on the live ring =
+unused). verify.py gate "display" (also: the app never writes the stock framebuffer).
 
 | File | What |
 |---|---|
@@ -21,8 +25,7 @@ App RAM: 64 B at 0x20007EC0 (power-up noise on the live ring = unused). verify.p
 One character = one 5 x 7 cell, so 5 characters fit; longer text scrolls.
 
 ## Next steps
-1. Keep the screen on while the app owns it (the stock timeout still stops the display timer
-   ~8 s after the last touch); long press = give the screen back.
+1. Long press = give the screen back to the stock UI (today: `A2 00 00`, disconnect, reboot).
 2. Frame rate measured: **~27 frames/s** (frame counter +120 in 4.5 s; 5 cells per frame = ~133
    cell scans/s, same as the stock scan). `lr_millis()` ~ `lr_frame() * 37` until a real clock.
 3. Grey levels: the display timer period and the LED on-time both follow a mode byte (1/2/3,

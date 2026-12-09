@@ -1833,10 +1833,14 @@ void trampoline_hx_tick_gate(void) {
 /* ---------------------------------------------------------------- stage 4: app (app/main.c)
  * The display timer interrupt (0x10020F74, every 5th tick) calls the stock refresh 0x1001A660 (stock
  * UI drawing + one cell scan). HOOK_DISPLAY replaces that call: while the app owns the screen, its
- * own scan shows the framebuffer (one cell per call, stock led_on 0x1001A2CC = drive, on-time,
- * release) and the stock UI is not drawn. Control Point [A2, 1, 0] = app on, [A2, 0, 0] = off;
- * a disconnect turns it off. App RAM: 0x20007EC0 (above the patch state; still power-up noise on
- * the live ring = never written by the stock code). */
+ * own scan (one cell per call, stock led_on 0x1001A2CC = drive, on-time, release) shows the app's
+ * OWN buffer (the stock UI keeps drawing into the stock framebuffer 0x20002C9C, unseen), and the
+ * stock screen timeout is held off: the UI tick 0x10019E28 counts idle ticks in the halfword
+ * 0x200021F8 and turns the screen off (0x1001A818) at the limit from 0x1001ED6C (5 by default;
+ * actions at counts 1, 2, 5): the app caps the count at 3.
+ * Control Point [A2, 1, 0] = app on, [A2, 0, 0] = off; a disconnect or a reboot turns it off.
+ * App RAM: 128 B at 0x20007EC0 (above the patch state; still power-up noise on the live ring =
+ * never written by the stock code). */
 #if PATCH_STAGE >= 4
 #include "../app/libring.h"
 #define APP_ADDR             0x20007EC0u
@@ -1845,7 +1849,8 @@ void trampoline_hx_tick_gate(void) {
 #define STOCK_LED_IDLE       ((fn_void_t)0x1001A259u)
 typedef void (*fn_led_on_t)(uint32_t cell, uint32_t row, uint32_t col);
 #define STOCK_LED_ON         ((fn_led_on_t)0x1001A2CDu)
-#define APP_FB               ((volatile uint8_t *)0x20002C9Cu)
+#define RAM_UI_IDLE          ((volatile uint16_t *)0x200021F8u) /* 0x200021E0 + 0x18: UI idle ticks */
+#define APP_IDLE_CAP         3u
 
 typedef struct {
     uint32_t magic;          /* +0  APP_MAGIC while on */
@@ -1853,14 +1858,17 @@ typedef struct {
     uint8_t  started;        /* +8  app_setup() done */
     uint8_t  cell;           /* +9  next cell to scan */
     uint8_t  pad[6];
-    uint8_t  vars[LR_VARS_SIZE]; /* +16 */
+    uint8_t  cols[32];       /* +16 the app's screen: LR_W columns, bit 0 = top row */
+    uint8_t  vars[LR_VARS_SIZE]; /* +48 */
+    uint8_t  pad2[16];
 } app_state_t;
-_Static_assert(sizeof(app_state_t) == 64u, "app state is 64 bytes");
+_Static_assert(sizeof(app_state_t) == 128u, "app state is 128 bytes");
 
 static inline app_state_t *app_state(void) { return (app_state_t *)APP_ADDR; }
 
 uint32_t lr_frame(void) { return app_state()->frame; }
 void *lr_vars(void) { return app_state()->vars; }
+uint8_t *lr_cols(void) { return app_state()->cols; }
 int lr_button(void) { return (int)patch_touch_read(BTN_GPIO); }
 uint16_t lr_battery_mv(void) { return *RAM_BATT_MV; }
 
@@ -1889,11 +1897,15 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
         a->frame++;
         app_loop();
     }
+    if (*RAM_UI_IDLE > APP_IDLE_CAP)
+        *RAM_UI_IDLE = APP_IDLE_CAP;            /* stock screen timeout held off */
     STOCK_LED_IDLE();
-    for (uint32_t row = 0u; row < LR_H; row++)
-        for (uint32_t col = 0u; col < 5u; col++)
-            if (APP_FB[row * LR_W + c * 5u + col] == 1u)
+    for (uint32_t col = 0u; col < 5u; col++) {
+        uint32_t bits = a->cols[c * 5u + col];
+        for (uint32_t row = 0u; row < LR_H; row++)
+            if (bits >> row & 1u)
                 STOCK_LED_ON(c, row, col);
+    }
     a->cell = (uint8_t)(c + 1u >= 5u ? 0u : c + 1u);
 }
 

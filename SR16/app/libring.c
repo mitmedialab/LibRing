@@ -1,23 +1,27 @@
-/* libring.c -- display helpers over the stock framebuffer (see re/display.md).
- * Framebuffer: 175 bytes at 0x20002C9C, 1 byte per dot, fb[row*25 + cell*5 + col] = fb[y*25 + x]. */
+/* libring.c -- display helpers. They draw into the app's own screen buffer lr_cols()
+ * (LR_W bytes, one per column, bit 0 = top row); the patch scans it onto the LEDs. */
 #include "libring.h"
 #include "font5x7.h"
 
-#define FB ((volatile uint8_t *)0x20002C9Cu)
-
 void lr_clear(void) {
-    for (int i = 0; i < LR_W * LR_H; i++)
-        FB[i] = 0;
+    uint8_t *c = lr_cols();
+    for (int x = 0; x < LR_W; x++)
+        c[x] = 0;
 }
 
 void lr_pixel(int x, int y, int on) {
-    if ((unsigned)x < LR_W && (unsigned)y < LR_H)
-        FB[y * LR_W + x] = on ? 1u : 0u;
+    if ((unsigned)x < LR_W && (unsigned)y < LR_H) {
+        uint8_t *c = lr_cols();
+        if (on)
+            c[x] |= (uint8_t)(1u << y);
+        else
+            c[x] &= (uint8_t)~(1u << y);
+    }
 }
 
 static void put_col(int x, uint8_t bits) {
-    for (int y = 0; y < LR_H; y++)
-        lr_pixel(x, y, bits >> y & 1);
+    if ((unsigned)x < LR_W)
+        lr_cols()[x] = bits & 0x7Fu;
 }
 
 int lr_char(int x, char c) {
@@ -46,4 +50,4 @@ void lr_bitmap(const uint8_t *cols, int n) {
     for (int x = 0; x < n && x < LR_W; x++)
         put_col(x, cols[x]);
 }
-/* lr_frame, lr_vars, lr_button, lr_battery_mv: in patch/sr16_patch255.c (they need the patch state) */
+/* lr_frame, lr_vars, lr_cols, lr_button, lr_battery_mv: in patch/sr16_patch255.c (patch state) */
