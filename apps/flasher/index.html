@@ -959,7 +959,7 @@ async function pixartFlashOne(ring) {
     } catch (e) {
       log(`${ring.name}: ${e.message}`);
       if (ring.kind === 'stock' && e.name === 'NotFoundError') { // tested on Chrome for Linux, 2026-12-09
-        setStatus(ring, '<span class="pill warn">not started</span> This stock SR16 drops the connection before its update service shows (it asks for pairing). Use Chrome on Android for the first install (tested), or from a computer: <code>cd SR16/app && make flash</code>. Nothing was written.', 'failed');
+        setStatus(ring, '<span class="pill warn">not started</span> This stock SR16 drops the connection to the Linux Bluetooth stack a few seconds after connecting (even paired), before its update service shows. Use Chrome on Android for the first install (tested), or from a computer: <code>cd SR16/app && make flash</code>. Nothing was written.', 'failed');
         return false;
       }
       if (e instanceof NoNotifyError) {

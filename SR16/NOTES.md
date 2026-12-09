@@ -313,3 +313,8 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   `bluetoothctl block`/unblock), while the user's phone saw it after a wake from screen off; a
   restart of the laptop's Bluetooth fixed the laptop side. Don't trust one scanner alone.
 - Flashing stock firmware loses the ring clock: run `sr16_libring.py time ADDR` after.
+- Retest (2026-12-09 ~16:00, laptop adapter power-cycled first): `bluetoothctl pair` **works**
+  (last night's AuthenticationFailed = stuck adapter). Chrome for Linux still fails when paired:
+  BlueZ connects, resolves services, the ring drops the link after ~5 s; same with
+  `bluetoothctl connect`. Suspect: BlueZ's HID (hog) plugin on the stock HID service. Not tested
+  (needs root): bluetoothd without the input plugin.
