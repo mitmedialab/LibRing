@@ -89,7 +89,10 @@ def main():
         write([], 1)
         return
     frames = frames_of(a.gif, a.stretch, a.invert)
-    bits = a.bits or (1 if all(v < 32 or v > 223 for px, _ in frames for v in px) else 4)
+    # auto: judge the SOURCE frames (resizing adds grey edges even to a black & white GIF)
+    src = [v for fr in ImageSequence.Iterator(Image.open(a.gif))
+           for v in fr.convert("RGBA").convert("L").tobytes()]
+    bits = a.bits or (1 if sum(32 <= v <= 223 for v in src) <= len(src) // 100 else 4)
     preview(frames, bits)
     write(frames, bits, a.gif)
 

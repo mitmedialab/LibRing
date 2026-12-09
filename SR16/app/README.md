@@ -32,6 +32,7 @@ make flash                          # build + verify + flash (~4 min) + app on
 make flash GIF=examples/wave.gif    # with an animation (GIFFLAGS="--bits 1 --stretch --invert")
 make start / make stop              # app on / off over BLE (wakes the screen if it is off)
 make scan                           # rings around: address, name, signal
+make map                            # what fills the firmware image (ASCII bars, free space)
 make noanim                         # back to the LibRing demo
 ```
 The app keeps running after the BLE disconnect; a long press (~1.5 s) gives the screen back to the

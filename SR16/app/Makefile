@@ -4,6 +4,7 @@
 #   make flash GIF=cat.gif       same, with the animation (tools/gif2ring.py; GIFFLAGS="--bits 4 ...")
 #   make start / make stop       app on / off over BLE (it keeps running after the disconnect)
 #   make scan                    list the rings around (name, address, signal)
+#   make map                     what fills the firmware image (ASCII bars, free space)
 #   make noanim                  back to the built-in demo (empty anim.h)
 RING     ?= 38:00:00:00:B7:A2
 PY       ?= $(HOME)/miniconda/envs/sy01-patch/bin/python
@@ -11,7 +12,7 @@ GIF      ?=
 GIFFLAGS ?=
 BIN      := ../patch/build/sr16_libring_255_s4.bin
 
-.PHONY: all build flash start stop noanim scan anim
+.PHONY: all build flash start stop noanim scan anim map
 all: build
 
 # GIF given: always convert it (a file-date rule kept an older anim.h when the GIF was older).
@@ -39,6 +40,9 @@ flash: build
 
 scan:
 	python3 ../../SY01/tools/sy01_ota.py scan
+
+map:
+	$(PY) ../tools/memmap.py
 
 start:
 	python3 ../tools/sr16_libring.py app $(RING) on

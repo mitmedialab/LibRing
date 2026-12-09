@@ -307,6 +307,9 @@ def find_clang() -> str:
     raise RuntimeError("clang not found: conda env sy01-patch (README.md) or CLANG=/path/to/clang")
 
 
+LAST_MAP: list[tuple[int, int, str, str]] = []   # last link: (address, size, symbol, section), for memmap.py
+
+
 def compile_and_link(defines: dict[str, int], load_addr: int) -> tuple[bytes, dict[str, int], str]:
     clang = find_clang()
     ver = subprocess.run([clang, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
@@ -362,7 +365,8 @@ def compile_and_link(defines: dict[str, int], load_addr: int) -> tuple[bytes, di
     syms = []
     for i in range(symtab["size"] // symtab["entsize"]):
         nm, val, size, info, other, shndx = struct.unpack_from("<IIIBBH", elf, symtab["offset"] + i * symtab["entsize"])
-        syms.append({"name": strtab[nm : strtab.index(0, nm)].decode(), "value": val, "bind": info >> 4, "shndx": shndx})
+        syms.append({"name": strtab[nm : strtab.index(0, nm)].decode(), "value": val, "bind": info >> 4, "shndx": shndx,
+                     "size": size})
 
     def sym_addr(i: int) -> int:
         sy = syms[i]
@@ -400,6 +404,9 @@ def compile_and_link(defines: dict[str, int], load_addr: int) -> tuple[bytes, di
     exported = {sy["name"]: vaddr[sy["shndx"]] + (sy["value"] & ~1)
                 for sy in syms if sy["name"] and sy["shndx"] in vaddr and sy["bind"] == 1}
     exported["__low_end"] = low_end              # end of .text.entry + .text.sec46 + .rodata
+    names = {s["idx"]: s["name"] for s in alloc}
+    LAST_MAP[:] = sorted((vaddr[sy["shndx"]] + (sy["value"] & ~1), sy["size"], sy["name"], names[sy["shndx"]])
+                         for sy in syms if sy["name"] and sy["shndx"] in vaddr and sy["size"])
     return bytes(blob), exported, ver
 
 
