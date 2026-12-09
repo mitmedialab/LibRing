@@ -133,6 +133,7 @@ class Emu:
         self.log: list[tuple] = []
         self.rom_calls: list[int] = []
         self.fetch_hi: list[int] = []          # instruction fetches in the patch area
+        self.sec47: list[int] = []             # instruction fetches at >= 0x2F000 (on-demand code only)
         self.trace_patch = False
         mu.hook_add(UC_HOOK_CODE, self._code)
         # stock reset handler -> main (scatter-load of .data/.bss)
@@ -150,6 +151,8 @@ class Emu:
             return
         if self.trace_patch and addr >= BASE + B.PATCH_OFF:
             self.fetch_hi.append(addr)
+        if addr >= BASE + B.SEC46_END and len(self.sec47) < 8:
+            self.sec47.append(addr)
         fn = self.stubs.get(addr)
         if fn is not None:
             r = fn(self)
@@ -603,6 +606,7 @@ def gate_boot_adv(img: bytes) -> dict:
             check(e.rd(DEV_NAME, 16) != NAME, "RAM device name written (variant)")
         check(e.u8(SR_LEN) == len(sr), "scan response length byte")
         res[f"chg{chg}"] = {"adv": adv.hex(), "scan_rsp": sr.hex()}
+    check(not e.sec47, f"boot_adv ran code at >= 0x2F000 (sector 47): {[hex(a) for a in e.sec47]}")
     return res
 
 
@@ -669,6 +673,7 @@ def gate_hooks_abi(img: bytes) -> dict:
                     n += 1
             e.wr(STATE + ST["sim_touch"], b"\x00")
             sim["charger"] = 0
+    check(not e.sec47, f"hooks_abi ran code at >= 0x2F000 (sector 47): {[hex(a) for a in e.sec47]}")
     return {"site_runs": n}
 
 
@@ -720,6 +725,7 @@ def gate_button(img: bytes) -> dict:
     ev_write(e, 0x686A, ctrl_h, b"\xa0\x17\xff")
     ev_read(e, 0x686A, ctrl_h)
     check(sim["read_rsp"][-1] == b"\xa0\x17" + bytes(6), "peek past the end of RAM")
+    check(not e.sec47, f"button ran code at >= 0x2F000 (sector 47): {[hex(a) for a in e.sec47]}")
     return {"edges": 4, "simulated": 5, "peeks": 4}
 
 
@@ -958,6 +964,7 @@ def gate_gatt_rw(img: bytes) -> dict:
     ev_write(e, 0x0718, by_alias[0x0718][2], b"\x28")
     ev_write(e, 0x0718, by_alias[0x0718][2], b"\x28\x01\x02\x03")
     check(e.st("cmd_count") == 0, "bad-length write queued")
+    check(not e.sec47, f"gatt_rw ran code at >= 0x2F000 (sector 47): {[hex(a) for a in e.sec47]}")
     return {"battery": b.hex()}
 
 
@@ -984,6 +991,7 @@ def gate_ota_path(img: bytes) -> dict:
         event(e, 4, b"")
         after = (len(sim["hx_w"]), len(sim["hx_r"]), len(sim["timer_start"]), len(sim["acc_mode"]))
         check(before == after, f"idle loop touched hardware (conn={conn}): {before} -> {after}")
+    check(not e.sec47, f"ota_path ran code at >= 0x2F000 (sector 47): {[hex(a) for a in e.sec47]}")
     return {"ota_rx": len(sim["ota_rx"])}
 
 

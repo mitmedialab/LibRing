@@ -30,8 +30,12 @@ data only, no 128-bit UUID. 29 B broke the button (fixed 2026-12-08, user-tested
 | Stage | Adds | Status |
 |---|---|---|
 | 1 | LibRing service, name, battery, diagnostics | live OK |
-| 2 | 50 Hz accelerometer (20 ms timer), touch button notify, stock slow-interval gate; camera-test helpers: simulated touch `A1`, RAM peek `A0 02..17`, charger test mode | live OK, on the ring (232 B below 0x2F000) |
-| 3 | PPG (HX3918) | was 44 B below 0x2F000; with the camera-test helpers **196 B over**: needs slimming |
+| 2 | 50 Hz accelerometer (20 ms timer), touch button notify, stock slow-interval gate; camera-test helpers: simulated touch `A1`, RAM peek `A0 02..17`, charger test mode | live OK |
+| 3 | PPG (HX3918) | live OK, on the ring; ends 0x2F0C8 (PPG code in sector 47, see below) |
+
+Size limits: always-on code + constants below **0x2F000**, the whole image up to **0x30000** (friend's
+layout; banks are 0x31000 apart). verify.py gate `sector47` checks that nothing at >= 0x2F000 runs on the
+always-on paths. Flash stage 3 with `../../SY01/tools/sy01_ota.py flash ... --ver 2.5.5 --max-size 0x30000`.
 
 Camera tests: `../tools/README_ringcam.md`.
 

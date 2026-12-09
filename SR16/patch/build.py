@@ -43,7 +43,12 @@ OUT_NAME = "sr16_libring_255"
 
 BASE = 0x10000000
 PATCH_OFF = STOCK_SIZE        # the patch is appended to the image
-MAX_IMAGE_END = 0x2F000       # the 2.5.9 image (0x2E3AC) is known to fit a bank; stride 0x31000
+# Friend's layout (30330200 / 2.5.9, live): boot, advertising, GATT and FF01 OTA recovery code below
+# 0x2F000 (sector 46); only on-demand sensor code (plain .text) may run on into sector 47, up to 0x30000.
+# Banks are 0x31000 apart (A 0x1E000, B 0x4F000), so sector 48 stays free. verify.py checks that no
+# instruction at >= 0x2F000 runs on the always-on paths (gate "sector47").
+SEC46_END = 0x2F000
+MAX_IMAGE_END = 0x30000
 STATE_ADDR = 0x20007DC0       # 256 B scratch above the stack (probed free on 2.5.9, same ROM)
 STATE_SIZE = 0x100
 
@@ -344,6 +349,7 @@ def compile_and_link(defines: dict[str, int], load_addr: int) -> tuple[bytes, di
         blob += elf[s["offset"] : s["offset"] + s["size"]]
     while len(blob) % 4:
         blob.append(0)
+    low_end = max((vaddr[s["idx"]] + s["size"] for s in alloc if rank(s["name"]) < 3), default=load_addr)
 
     symtab = next(s for s in secs if s["type"] == 2)
     strtab = elf[secs[symtab["link"]]["offset"]:][: secs[symtab["link"]]["size"]]
@@ -387,6 +393,7 @@ def compile_and_link(defines: dict[str, int], load_addr: int) -> tuple[bytes, di
 
     exported = {sy["name"]: vaddr[sy["shndx"]] + (sy["value"] & ~1)
                 for sy in syms if sy["name"] and sy["shndx"] in vaddr and sy["bind"] == 1}
+    exported["__low_end"] = low_end              # end of .text.entry + .text.sec46 + .rodata
     return bytes(blob), exported, ver
 
 
@@ -422,6 +429,9 @@ def build(stock: bytes, stage: int = 3) -> tuple[bytes, dict, dict[str, int]]:
     blob, syms, clang_ver = compile_and_link(defines, BASE + PATCH_OFF)
     if PATCH_OFF + len(blob) > MAX_IMAGE_END:
         raise RuntimeError(f"image too big: {PATCH_OFF + len(blob):#x} > {MAX_IMAGE_END:#x}")
+    low_end = syms.pop("__low_end") - BASE
+    if low_end > SEC46_END:
+        raise RuntimeError(f"always-on code/rodata ends at {low_end:#x} > {SEC46_END:#x} (sector 46)")
 
     img = bytearray(stock + blob)
     for off, (orig, sym) in hooks_for(stage).items():
@@ -452,7 +462,9 @@ def build(stock: bytes, stage: int = 3) -> tuple[bytes, dict, dict[str, int]]:
         "patch_size": len(blob),
         "image_size": len(img),
         "image_end": hex(len(img)),
-        "headroom_to_0x2F000": MAX_IMAGE_END - len(img),
+        "always_on_end": hex(low_end),
+        "headroom_to_0x2F000": SEC46_END - low_end,
+        "headroom_to_0x30000": MAX_IMAGE_END - len(img),
         "sum16": f"0x{sum(img) & 0xFFFF:04x}",
         "sha256": hashlib.sha256(img).hexdigest(),
         "gatt": {k: (hex(v) if isinstance(v, int) else v) for k, v in layout.items()},
@@ -488,6 +500,7 @@ def main() -> int:
     img, meta, syms = build(stock, a.stage)
     meta["skip_hooks"] = a.skip_hook
     print(f"stage {a.stage}: built {meta['image_size']} B (patch {meta['patch_size']} B, ends {meta['image_end']}, "
+          f"{meta['headroom_to_0x30000']} B below 0x30000; always-on part ends {meta['always_on_end']}, "
           f"{meta['headroom_to_0x2F000']} B below 0x2F000), GATT spare {int(meta['gatt']['spare'], 16)} B, "
           f"version {meta['version']}, sum16 {meta['sum16']}")
     report = {"build": meta}
