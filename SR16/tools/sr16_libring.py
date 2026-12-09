@@ -13,6 +13,8 @@ Handles come from patch/build/*.json (written by build.py), defaults below.
   python3 sr16_libring.py ppg     ADDR [SECONDS]  # stage 3: PPG packets
   python3 sr16_libring.py both    ADDR [SECONDS]  # stage 3: accel + PPG together (rates, longest gaps)
   python3 sr16_libring.py app     ADDR on|off     # stage 4: the app (app/main.c) owns the screen / stops
+  python3 sr16_libring.py flashmap ADDR [FILE]    # which 4 KB flash sectors hold data (saves FILE.json,
+                                                  # and shows what changed if FILE.json exists)
   python3 sr16_libring.py time    ADDR            # set the ring clock to the PC's local time
 
 Diagnostics (Control Point): write [A0, op, arg], then read 8 bytes [A0, op, ...]:
@@ -165,6 +167,39 @@ async def _app(addr, onoff):
         print("app", onoff)
 
 
+# flash regions (live descriptor at RAM 0x200005ED, see NOTES "Flash space")
+REGIONS = [(0x00, 0x01, "boot record (0x40), table (0x500)"), (0x01, 0x02, "settings"),
+           (0x02, 0x1E, "stock user data (0x2000..0x1E000)"), (0x1E, 0x4F, "bank A"), (0x4F, 0x80, "bank B")]
+
+
+async def cmd_flashmap(addr, save=None):
+    """A0 18 n for the 128 sectors: bytes != 0xFF, sum16, first/last used offset."""
+    import json
+    rows = {}
+    async with Link(addr) as L:
+        for n in range(128):
+            r = await diag(L, 0x18, n)
+            if r[:2] != b"\xa0\x18":
+                raise SystemExit(f"sector {n}: reply {r.hex()} (firmware without A0 18?)")
+            rows[n] = (r[2] | r[3] << 8, r[4] | r[5] << 8, r[6] * 16, r[7] * 16 + 15)
+    old = {}
+    if save and os.path.exists(save + ".json"):
+        old = {int(k): tuple(v) for k, v in json.load(open(save + ".json")).items()}
+    print("sector  address   used B  bar (4096 B = 32 #)                 first..last   region")
+    for n in range(128):
+        used, s16, f, la = rows[n]
+        reg = next(t for a_, b_, t in REGIONS if a_ <= n < b_)
+        chg = ""
+        if old:
+            chg = "   CHANGED" if old.get(n) and old[n][:2] != (used, s16) else ""
+        bar = "#" * (used * 32 // 4096) + ("." if used and used * 32 < 4096 * 32 // 32 else "")
+        rng = f"{f:#06x}..{la:#06x}" if used else "  (erased)  "
+        print(f"  {n:3d}  0x{n * 4096:05X}  {used:6d}  {bar:<33} {rng}   {reg}{chg}")
+    if save:
+        json.dump(rows, open(save + ".json", "w"))
+        print("saved", save + ".json")
+
+
 async def cmd_time(addr):
     async with Link(addr) as L:
         await set_time(L)
@@ -302,7 +337,7 @@ def show_ppg(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg", "both", "time", "app"])
+    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg", "both", "time", "app", "flashmap"])
     ap.add_argument("addr")
     ap.add_argument("seconds", nargs="?", default="10", help="SECONDS, or on|off for app")
     a = ap.parse_args()
@@ -315,6 +350,8 @@ def main():
         asyncio.run(cmd_battery(a.addr))
     elif a.cmd == "both":
         asyncio.run(stream_both(a.addr, float(a.seconds)))
+    elif a.cmd == "flashmap":
+        asyncio.run(cmd_flashmap(a.addr, None if a.seconds == "10" else a.seconds))
     elif a.cmd == "app":
         asyncio.run(cmd_app(a.addr, a.seconds))
     elif a.cmd == "time":

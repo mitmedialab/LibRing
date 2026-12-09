@@ -93,6 +93,8 @@
 #define UUID16_PPG_CHAR      0x0718u
 
 /* Stock 2.1.4 RAM locations (2.5.9 address in brackets) */
+typedef void (*fn_flash_read_t)(uint32_t addr, uint32_t len, void *buf);
+#define ROM_FLASH_READ       ((fn_flash_read_t)0x5359u)  /* ROM, physical address (SY01 notes) */
 #define RAM_BLE_CONN         ((volatile uint8_t *)0x2000202Du)  /* [0x2000202D] 1=connected */
 #define RAM_SR_LEN           ((volatile uint8_t *)0x20002032u)  /* [0x20002032] 0x20002020 + 0x0A */
 #define RAM_REP_TBL_PTR      ((volatile uint32_t *)0x20002034u) /* [0x20002034] 0x20002020 + 0x0C */
@@ -937,6 +939,37 @@ static void diag_reply(patch03b_state_t *st, uint8_t *out_buf) {
         out_buf[5] = (uint8_t)(arg + 0x11u);
         out_buf[6] = *RAM_HX3918_ID;
         out_buf[7] = RAM_ACC_STATE[1];
+        return;
+    }
+
+    /* A0 18 <sector> : read-only flash sector summary (which parts of the 512 KB flash hold data).
+     * Sector n = physical 0x1000 * n, read with the ROM flash_read 0x5359(addr, len, buf) (as
+     * 0x1001ECCC does), 64 B at a time with IRQs off. Reply: [2..3] bytes != 0xFF, [4..5] sum16 of
+     * all bytes, [6] first and [7] last used offset / 16 (0, 0 if the sector is erased). */
+    if (op == 0x18u) {
+        uint8_t buf[64];
+        uint32_t base = (uint32_t)arg << 12, used = 0u, sum = 0u, first = 0u, last = 0u;
+        for (uint32_t o = 0u; o < 4096u; o += 64u) {
+            uint32_t pm = irq_lock();
+            ROM_FLASH_READ(base + o, 64u, buf);
+            irq_unlock(pm);
+            for (uint32_t i = 0u; i < 64u; i++) {
+                uint32_t v = buf[i];
+                sum += v;
+                if (v != 0xFFu) {
+                    if (used == 0u)
+                        first = (o + i) >> 4;
+                    last = (o + i) >> 4;
+                    used++;
+                }
+            }
+        }
+        out_buf[2] = (uint8_t)used;
+        out_buf[3] = (uint8_t)(used >> 8);
+        out_buf[4] = (uint8_t)sum;
+        out_buf[5] = (uint8_t)(sum >> 8);
+        out_buf[6] = (uint8_t)first;
+        out_buf[7] = (uint8_t)last;
         return;
     }
 

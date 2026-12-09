@@ -144,6 +144,12 @@ class Emu:
 
     # -- low level
     def _code(self, mu: Uc, addr: int, size: int, _ud: Any) -> None:
+        if addr < 0x10000 and addr in self.stubs:          # a stubbed ROM function
+            r = self.stubs[addr](self)
+            if r is not None:
+                mu.reg_write(UC_ARM_REG_R0, r & 0xFFFFFFFF)
+            mu.reg_write(UC_ARM_REG_PC, mu.reg_read(UC_ARM_REG_LR))
+            return
         if addr < 0x10000:
             self.rom_calls.append(addr)
             mu.reg_write(UC_ARM_REG_R0, 0)
@@ -727,8 +733,28 @@ def gate_button(img: bytes) -> dict:
     ev_write(e, 0x686A, ctrl_h, b"\xa0\x17\xff")
     ev_read(e, 0x686A, ctrl_h)
     check(sim["read_rsp"][-1] == b"\xa0\x17" + bytes(6), "peek past the end of RAM")
+    # flash sector summary (A0 18 n): ROM flash_read stubbed with a fake 512 KB flash
+    flash = bytearray(b"\xff" * 0x80000)
+    flash[0x3010:0x3013] = b"\x01\x02\x03"
+    flash[0x3FF0] = 0x00
+    reads = []
+
+    def rom_read(e: Emu) -> None:
+        a_, n_, b_ = e.arg(0), e.arg(1), e.arg(2)
+        reads.append((a_, n_))
+        e.mu.mem_write(b_, bytes(flash[a_:a_ + n_]))
+    e.stubs[0x5358] = rom_read
+    for sec, want in ((2, (0, 0xFF * 4096, 0, 0)), (3, (4, (0xFF * 4092 + 6) & 0xFFFF, 1, 0xFF))):
+        ev_write(e, 0x686A, ctrl_h, bytes([0xA0, 0x18, sec]))
+        ev_read(e, 0x686A, ctrl_h)
+        r = sim["read_rsp"][-1]
+        got = (r[2] | r[3] << 8, r[4] | r[5] << 8, r[6], r[7])
+        check(r[:2] == b"\xa0\x18" and got == (want[0], want[1] & 0xFFFF, want[2], want[3]),
+              f"flash sector {sec}: {got} != {want}")
+    check(all(n_ == 64 and 0x2000 <= a_ < 0x4000 for a_, n_ in reads) and len(reads) == 128,
+          f"flash reads {reads[:3]} ({len(reads)})")
     check(not e.sec47, f"button ran code at >= 0x2F000 (sector 47): {[hex(a) for a in e.sec47]}")
-    return {"edges": 4, "simulated": 5, "peeks": 4}
+    return {"edges": 4, "simulated": 5, "peeks": 4, "flash_sectors": 2}
 
 
 def gate_display(img: bytes) -> dict:

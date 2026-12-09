@@ -219,3 +219,19 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   not calibrated (the phone camera saturates).
 - `app/Makefile` + `tools/gif2ring.py`: `make flash GIF=x.gif` plays the GIF on the ring (live with
   the wave example, standalone: the app now survives the BLE disconnect).
+
+## Flash space outside the firmware (2026-12-08)
+- Live flash descriptor (RAM 0x200005ED): boot record 0x40, table 0x500, settings 0x1000,
+  **stock user data 0x2000..0x1E000** (28 sectors), bank A 0x1E000, bank B 0x4F000 (512 KB flash).
+- Static: user-data erase = 0x1000E090(n) -> 0x1001FA74 (ROM erase 0x5443 at 0x2000 + n*4 KB,
+  bounded below bank A); read = 0x1001ECCC (ROM read 0x5359). The 20 erase sites cover stock
+  sectors 1..17 and 20..25; **never erased: 0, 18, 19, 26, 27**. User-data writes go through other
+  ROM calls (the only 0x53C1 flash_write call is the OTA one, 0x1001E050).
+- Live: new read-only diag `A0 18 n` (sector summary) + `tools/sr16_libring.py flashmap ADDR FILE`
+  (saves FILE.json, marks changed sectors on the next run). First map: recordings/flashmap_1.json.
+  Stock sectors 0 and 18 hold 1 and 4 bytes (written once?); 19, 26, 27 are erased.
+- **Candidates for animations: 0x1C000..0x1DFFF (stock 26-27, 8 KB) and 0x15000 (stock 19, 4 KB)**:
+  never erased by the stock code and erased now. To confirm: re-scan after a day of normal use
+  (steps, HR, sleep, a sync with the stock app) and check they stay erased.
+- Also erased: the last sector of each bank (0x4E000, 0x7F000), but an OTA of a bigger image
+  would take them.
