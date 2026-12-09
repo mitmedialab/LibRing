@@ -628,7 +628,7 @@ function render() {
     // The ring computes the heart rate: 0 without a clear pulse (confidence < 50), while
     // the hand moves (> 200 mg) and for 5 s after (its samples are dropped). The app's own
     // estimate is only a cross-check (or the value, without ring data)
-    const ring = agcState && agcState.fs > 0 && !isSy01();  // SY01: no heart rate on the ring
+    const ring = agcState && agcState.fs > 0 && !isSy01();  // SY01, SR16: no heart rate on the ring
     const scale = agcState ? agcState.fs / FS : 1;
     const bpm = ring ? agcState.bpm : appBpm * scale;
     const r = ring ? agcState.conf / 100 : appR;
@@ -868,18 +868,18 @@ async function readAll() {
 }
 
 // ---- connection ----
-// SY01 (PixArt PAR2860 + HX3918, firmware patch in SY01/patch): no gain control and no
+// SY01 and SR16 (PixArt PAR2860 + HX3918, firmware patches in SY01/patch, SR16/patch): no gain control and no
 // heart rate on the ring. Its green LED is noisy below current ~16 (5 % of the reading at
 // 2, 0.1 % from 16, 2026-12-04 sweep), and saturates from ~14 with 64 us pulses: manual
 // current 16 with 32 us pulses (~155k), and the app's own heart rate.
-const isSy01 = () => /^LibRing_SY01/.test(device?.name || '');
+const isSy01 = () => /^LibRing_(SY01|SR16)/.test(device?.name || '');  // PixArt rings: SY01, SR16
 const SY01_CURRENT = 16, SY01_ON_TIME = 16;
 async function startSensor() {
   traces[0].length = traces[1].length = 0;
   if (isSy01() && $('auto').checked) {
     $('auto').checked = false;
     current = SY01_CURRENT; $('ontime').value = String(SY01_ON_TIME);
-    log(`SY01: manual current ${SY01_CURRENT}, ${2 * SY01_ON_TIME} us pulses (no gain control on this ring)`);
+    log(`${device.name}: manual current ${SY01_CURRENT}, ${2 * SY01_ON_TIME} us pulses (no gain control on this ring)`);
   }
   await gatt(() => ppg.startNotifications()); // subscribing starts the sensor (stock setup)
   rateT0 = performance.now(); sampleCount = 0;
@@ -1036,6 +1036,7 @@ function estimate(count, cal = loadCal()) {
   return a.temp + (count - a.count) * (b.temp - a.temp) / (b.count - a.count);
 }
 $('temptoggle').onclick = async () => {
+  if (!tempOn && isSy01()) { log(`${device.name}: no temperature on this ring (SR08 rings only)`); return; }
   tempOn = !tempOn;
   $('temptoggle').textContent = tempOn ? 'Stop' : 'Start';
   while (tempOn && ppg) {

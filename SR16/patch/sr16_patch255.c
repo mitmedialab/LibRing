@@ -100,7 +100,7 @@ typedef void (*fn_flash_read_t)(uint32_t addr, uint32_t len, void *buf);
 #define RAM_REP_TBL_PTR      ((volatile uint32_t *)0x20002034u) /* [0x20002034] 0x20002020 + 0x0C */
 #define RAM_BATT_PCT         ((volatile uint8_t *)0x200021CFu)  /* [0x200021CF] 0x1001D6D0: 0..100% */
 #define RAM_BATT_MV          ((volatile uint16_t *)0x200021D0u) /* [0x200021D0] voltage in mV */
-#define RAM_BATT_CHG         ((volatile uint8_t *)0x200022E2u)  /* [0x200022A2] 0x1000E878: charging flag */
+#define RAM_BATT_CHG         ((volatile uint8_t *)0x200022D4u)  /* charge state: 0 off the charger, 1-2 plugged (charger task 0x1001F740; was 0x200022E2 = screen on, wrong) */
 #define RAM_ACC_STATE        ((volatile uint8_t *)0x20002430u)  /* [0x200023F8] +1: I2C addr, +0x0A: idle cnt */
 #define ACC_STATE_IDLE_CNT   0x0Bu                              /* [0x0B] in 2.5.9 */
 #define RAM_HX3918_ID        ((volatile uint8_t *)0x200024BBu)  /* [0x20002484] */

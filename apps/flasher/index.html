@@ -143,7 +143,7 @@
       <li><b>Stock rings</b> (never updated) only take the image of their model: the page tries the 2026 rings' image (0x4C), then the older one (0x17).</li>
       <li>After an update, a ring keeps its address. Its name is <code>LibRing_SR08_XXX</code> (XXX: the end of its address): rings named <code>LibRing_XX</code> (older firmware) get the longer name, with the same last 2 digits.
         A ring that had a <b>factory address</b> (stock rings, a few old ones) gets a new address and name: add it again.
-        SY01 rings (<code>LibRing_SY01_XXX</code>) are not updated here.</li>
+        SY01 and SR16 rings (<code>LibRing_SY01_XXX</code>, <code>LibRing_SR16_XXX</code>) are not updated here.</li>
       <li><b>Battery and signal</b>: read over a short connection when a ring is added (<b>Refresh info</b> reads them again).
         The <b>firmware version</b> shows before an update only in browsers that pass the rings' advertisements to the page (not Android Chrome, not Chrome on Linux).
         The <b>address</b> is hidden by every browser: only its end (in the ring's name) is shown; <code>make scan</code> shows it all.</li>
@@ -380,8 +380,9 @@ function imagesFor(ring) {
 const rings = new Map(); // device.id -> ring
 let busy = false, stopRequested = false;
 
-// SY01 rings (LibRing_SY01_XXX): another chip, PixArt OTA instead of SUOTA (see SY01/)
-const isSY01 = (name) => /^LibRing_SY01_/i.test(name || '');
+// SY01 and SR16 rings (LibRing_SY01_XXX, LibRing_SR16_XXX): another chip, PixArt OTA instead of SUOTA
+// (see SY01/, SR16/)
+const isSY01 = (name) => /^LibRing_(SY01|SR16)_/i.test(name || '');
 
 function ringKindFromName(name) {
   if (!name) return null;
@@ -603,7 +604,7 @@ $('add').onclick = async () => {
       else if (e.name !== 'NotFoundError') log(`Add rings: ${e.message}`); // NotFoundError: cancelled
       break;
     }
-    if (isSY01(device.name)) { log(`${device.name}: SY01 rings are not updated here (another OTA protocol)`); continue; }
+    if (isSY01(device.name)) { log(`${device.name}: SY01/SR16 rings are not updated here (another OTA protocol)`); continue; }
     added.push(addRing(device, true));
     $('add').textContent = '+ Add another ring';
   }

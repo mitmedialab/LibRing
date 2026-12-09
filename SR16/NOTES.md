@@ -245,3 +245,14 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - Axes: 1 g ~ 8192 raw (+-4 g range). X along the finger (screen top up = +1 g), -Y = long side's
   right end down (mirrored screen, [0x200021E0] = 0), Z out of the screen.
 - App screen is now packed 4 bits/dot (88 B) to free RAM for `lr_vars()` (140 B).
+
+## Web apps with the SR16 (2026-12-09, test Chrome over CDP, local copy of the site under /LibRing/)
+- Accel ~48/s: camera, perlin, gesture, sleep, music, multi-ring (+ button). PPG page: 9.8 packets/s,
+  SR16 handled like the SY01 (manual current 16, no ring heart rate, "no temperature on this ring").
+  Flasher: skips the SR16 (PixArt OTA). multi-ring: battery read OK; no ring-to-ring RSSI (SR08 only).
+- Fixed: battery "charging" flag read 0x200022E2 (= screen on) -> charge state 0x200022D4
+  (live: 1 on the charger, 0 off it with the screen on).
+- Open: once, the first Chrome connection right after a flash streamed only 3/s (not reproduced in
+  3 runs); the accel packet's RSSI byte is 127 (unknown) on the SR16; `sr16_libring.py` sometimes
+  fails its first ATT read ("att:"), a retry works. Pre-existing: sleep-recognition page exception
+  (`nav-classify` missing).
