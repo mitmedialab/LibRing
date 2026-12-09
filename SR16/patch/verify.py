@@ -766,17 +766,35 @@ def gate_display(img: bytes) -> dict:
         seen |= set(led)
     check(n["stock"] == 1, "stock refresh ran while the app owns the screen")
     check(n["idle"] == 5 * 48 and seen, f"app on: idle {n['idle']}, dots lit {len(seen)}")
-    ev_write(e, 0x686A, ctrl_h, b"\xa2\x00\x00")
-    e.site(B.H_DISPLAY, allowed=[], label="display (app off again)")
-    check(n["stock"] == 2, "stock refresh not back after A2 00")
+    # app off (A2 00 or disconnect) = screen off the stock way: blank, idle count far past the
+    # timeout; the next screen-on (count reset to 0) gives the stock UI back
+    def off_cycle(how: str) -> None:
+        k = n["stock"]
+        if how == "a2":
+            ev_write(e, 0x686A, ctrl_h, b"\xa2\x00\x00")
+        else:
+            e.site(B.H_DISC, label="disconnect")
+        idle = struct.unpack("<H", e.rd(IDLE, 2))[0]
+        check(idle == 0x7000, f"{how}: idle count {idle:#x} after app off")
+        for _ in range(7):
+            del led[:]
+            e.site(B.H_DISPLAY, allowed=[], label=f"display (closing, {how})")
+            check(not led and n["stock"] == k, f"{how}: not blank while closing")
+        e.mu.mem_write(IDLE, struct.pack("<H", 5))       # stock timeout: screen off sets the count
+        e.mu.mem_write(IDLE, struct.pack("<H", 0))       # next screen-on resets it
+        e.site(B.H_DISPLAY, allowed=[], label=f"display (screen on again, {how})")
+        check(n["stock"] == k + 1, f"{how}: stock UI not back after the next screen-on")
+        e.site(B.H_DISPLAY, allowed=[], label=f"display (stock, {how})")
+        check(n["stock"] == k + 2, f"{how}: app came back")
+    off_cycle("a2")
     ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
-    e.site(B.H_DISC, label="disconnect")
-    e.site(B.H_DISPLAY, allowed=[], label="display (after disconnect)")
-    check(n["stock"] == 3, "app kept the screen after a disconnect")
+    e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (app on again)")
+    off_cycle("disconnect")
     ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
     e.site(B.H_BOOT, label="boot")
+    k = n["stock"]
     e.site(B.H_DISPLAY, allowed=[], label="display (after boot)")
-    check(n["stock"] == 4, "app resumed after a reset")
+    check(n["stock"] == k + 1, "app resumed after a reset")
     return {"dots_lit": len(seen), "frames": 48}
 
 

@@ -362,7 +362,7 @@ void patch_boot_init(void) {
     st->magic = PATCH_MAGIC;
     st->reg18_per_l = 0x00u;
     st->reg19_per_h = 0x05u;
-    app_set(0u);   /* stage 4: never resume the app after a reset (RAM survives a crash) */
+    app_set(2u);   /* stage 4: never resume the app after a reset (RAM survives a crash) */
 }
 
 SEC46_USED
@@ -1839,6 +1839,9 @@ void trampoline_hx_tick_gate(void) {
  * 0x200021F8 and turns the screen off (0x1001A818) at the limit from 0x1001ED6C (5 by default;
  * actions at counts 1, 2, 5): the app caps the count at 3.
  * Control Point [A2, 1, 0] = app on, [A2, 0, 0] = off; a disconnect or a reboot turns it off.
+ * Off = screen off, the stock way: the app goes blank ("closing") and sets the idle count to
+ * APP_IDLE_CLOSE, so the next UI tick turns the screen off through its own timeout path; the next
+ * screen-on resets the count (0x1001AAF4) and the stock UI is back.
  * App RAM: 128 B at 0x20007EC0 (above the patch state; still power-up noise on the live ring =
  * never written by the stock code). */
 #if PATCH_STAGE >= 4
@@ -1851,13 +1854,15 @@ typedef void (*fn_led_on_t)(uint32_t cell, uint32_t row, uint32_t col);
 #define STOCK_LED_ON         ((fn_led_on_t)0x1001A2CDu)
 #define RAM_UI_IDLE          ((volatile uint16_t *)0x200021F8u) /* 0x200021E0 + 0x18: UI idle ticks */
 #define APP_IDLE_CAP         3u
+#define APP_IDLE_CLOSE       0x7000u     /* far past any stock timeout */
 
 typedef struct {
     uint32_t magic;          /* +0  APP_MAGIC while on */
     uint32_t frame;          /* +4 */
     uint8_t  started;        /* +8  app_setup() done */
     uint8_t  cell;           /* +9  next cell to scan */
-    uint8_t  pad[6];
+    uint8_t  closing;        /* +10 app off: blank until the stock timeout turns the screen off */
+    uint8_t  pad[5];
     uint8_t  cols[32];       /* +16 the app's screen: LR_W columns, bit 0 = top row */
     uint8_t  vars[LR_VARS_SIZE]; /* +48 */
     uint8_t  pad2[16];
@@ -1875,10 +1880,17 @@ uint16_t lr_battery_mv(void) { return *RAM_BATT_MV; }
 #include "../app/libring.c"
 #include "../app/main.c"
 
-static void app_set(uint32_t on) {
+static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen off), 2 reset */
     app_state_t *a = app_state();
-    if (!on) {
+    if (on == 2u) {
         a->magic = 0u;
+        return;
+    }
+    if (!on) {
+        if (a->magic == APP_MAGIC && !a->closing) {
+            a->closing = 1u;
+            *RAM_UI_IDLE = APP_IDLE_CLOSE;
+        }
         return;
     }
     uint8_t *p = (uint8_t *)a;
@@ -1912,6 +1924,13 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
 SEC46_USED
 void patch_display(void) {
     app_state_t *a = app_state();
+    if (a->magic == APP_MAGIC && a->closing) {
+        if (*RAM_UI_IDLE >= APP_IDLE_CLOSE) {
+            STOCK_LED_IDLE();               /* blank until the stock timeout stops the display */
+            return;
+        }
+        a->magic = 0u;                      /* screen on again (count reset): stock UI */
+    }
     if (a->magic != APP_MAGIC) {
         STOCK_DISPLAY();
         return;

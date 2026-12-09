@@ -4,6 +4,9 @@ Status (2026-12-08): **LIVE on the ring as stage 4**: `main.c` scrolls "LibRing"
 `first_libring_camera.png`). Build `cd ../patch && python3 build.py --stage 4`, flash with
 `sy01_ota.py flash ... --ver 2.5.5 --max-size 0x30000`, start with Control Point `A2 01 00`
 (`ringcam.py` script step `app on`). Off with `A2 00 00`, at disconnect and at boot.
+App off = **screen off** (the stock way: the app goes blank and sets the idle count to 0x7000, the
+next UI tick turns the screen off); the next stock wake-up (long press: a tap is ignored while the
+screen is off) shows the stock UI again. Camera checked, labeled videos in `recordings/`.
 
 How it works: the display timer interrupt (0x10020F74) calls the stock refresh 0x1001A660 every 5th
 tick; stage 4 hooks that call. While the app is on, it scans the framebuffer itself (one cell per
