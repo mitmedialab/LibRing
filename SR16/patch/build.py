@@ -513,10 +513,14 @@ def main() -> int:
     report = {"build": meta}
     if not a.no_verify:
         import verify  # noqa: E402  (needs unicorn + capstone)
+        print("verifying in the emulator (Unicorn, ~1 min):", flush=True)
         res = verify.verify(stock, img, syms, meta)
         report["verify"] = res
         for name, r in res["gates"].items():
-            print(f"  [{r['status']}] {name}" + ("" if r["status"] == "PASS" else f": {r.get('detail')}"))
+            if r["status"] != "PASS":
+                print(f"  [{r['status']}] {name}: {r.get('detail')}")
+        if res["all_pass"]:
+            print(f"  all {len(res['gates'])} gates PASS")
         if not res["all_pass"]:
             print("VERIFICATION FAILED: nothing written", file=sys.stderr)
             return 1

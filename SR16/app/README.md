@@ -30,11 +30,15 @@ unused). verify.py gate "display" (also: the app never writes the stock framebuf
 cd SR16/app
 make flash                          # build + verify + flash (~4 min) + app on
 make flash GIF=examples/wave.gif    # with an animation (GIFFLAGS="--bits 1 --stretch --invert")
-make start / make stop              # app on / off over BLE
+make start / make stop              # app on / off over BLE (wakes the screen if it is off)
+make scan                           # rings around: address, name, signal
 make noanim                         # back to the LibRing demo
 ```
 The app keeps running after the BLE disconnect; a long press (~1.5 s) gives the screen back to the
-stock UI. Animations (2026-12-08): `examples/wave.gif` (16 levels) played live, standalone.
+stock UI. Animations (2026-12-08): `examples/wave.gif` (16 levels, smooth to the eye) and
+`examples/bounce.gif` (1 bit) played live, standalone. `make flash` prints its 4 steps, each emulator
+gate and the flash progress. Note: `GIF=` always reconverts (a file-date rule once kept the old
+animation); `anim.h` names its source GIF on line 1.
 Flash budget: ~1.2 KB free below 0x30000 with the wave (1056 B): ~45 1-bit or ~12 4-bit frames more.
 
 | File | What |

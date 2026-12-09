@@ -140,15 +140,25 @@ async def set_time(L, t=None):
 
 
 async def cmd_app(addr, onoff):
-    """Stage 4 app: on = it owns the screen (a simulated tap wakes the display first) and keeps
-    running after the disconnect; off = screen off. A long press on the ring also stops it."""
+    """Stage 4 app: on = it owns the screen (the ring wakes the display if needed) and keeps
+    running after the disconnect; off = screen off. A long press on the ring also stops it.
+    Retries with a short BLE scan in between (the first connection after a reboot often fails)."""
+    for attempt in range(5):
+        try:
+            return await _app(addr, onoff)
+        except Exception as ex:  # noqa: BLE001
+            print(f"  connect failed ({ex}), scan + retry {attempt + 1}/5", flush=True)
+            p = await asyncio.create_subprocess_exec("bluetoothctl", "--timeout", "6", "scan", "on",
+                                                     stdout=asyncio.subprocess.DEVNULL,
+                                                     stderr=asyncio.subprocess.DEVNULL)
+            await p.wait()
+    raise SystemExit("could not connect to the ring")
+
+
+async def _app(addr, onoff):
     async with Link(addr) as L:
         if onoff == "on":
-            await L.write(H["CTRL"], bytes([0xA1, 1, 0]))     # simulated tap: screen on
-            await asyncio.sleep(0.3)
-            await L.write(H["CTRL"], bytes([0xA1, 0xFF, 0]))  # back to the real button
-            await asyncio.sleep(0.5)
-            await L.write(H["CTRL"], bytes([0xA2, 1, 0]))
+            await L.write(H["CTRL"], bytes([0xA2, 1, 0]))     # the patch wakes the screen if off
         else:
             await L.write(H["CTRL"], bytes([0xA2, 0, 0]))
         await asyncio.sleep(0.3)

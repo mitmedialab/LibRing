@@ -225,8 +225,10 @@ static void diag_reply(patch03b_state_t *st, uint8_t *out_buf);
 
 #if PATCH_STAGE >= 4
 static void app_set(uint32_t on);
+static void app_main_step(void);
 #else
 static inline void app_set(uint32_t on);
+static inline void app_main_step(void);
 #endif
 static inline patch03b_state_t *get_state(void) {
     return (patch03b_state_t *)STATE_ADDR;
@@ -849,6 +851,7 @@ SEC46_USED
 void patch_main_step(void) {
     patch03b_state_t *st = get_state();
     ensure_init(st);
+    app_main_step();
 
     if (*RAM_BLE_CONN == 0u) {
         if (st->acc_want || st->acc_streaming || st->ppg_want || st->ppg_active
@@ -1868,6 +1871,9 @@ typedef void (*fn_delay_t)(uint32_t n);
 #define APP_IDLE_CAP         3u
 #define APP_IDLE_CLOSE       0x7000u     /* far past any stock timeout */
 #define APP_LONG_FRAMES      40u         /* ~1.5 s at ~27 frames/s */
+#define RAM_SCREEN_ON        ((volatile uint8_t *)0x200022E2u)  /* set by 0x10010D98 */
+typedef void (*fn_press_t)(uint32_t kind);
+#define STOCK_PRESS_EVENT    ((fn_press_t)0x1001D9A1u)  /* 0 short, 1 long (touch poll 0x10019768) */
 
 /* on-time per grey level, stock units (brightness 3 = 20); first guess, to calibrate by camera */
 static const uint8_t APP_ONTIME[16] = {0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20};
@@ -1881,7 +1887,7 @@ typedef struct {
     uint8_t  ink;            /* +11 lr_ink level */
     uint8_t  press;          /* +12 frames the button has been held */
     uint8_t  anim[2];        /* +13 lr_anim: frame index, frames left */
-    uint8_t  pad[1];
+    uint8_t  wake;           /* +15 app on: wake the screen from the main loop */
     uint8_t  screen[LR_W * LR_H]; /* +16 (175) grey levels, [y * LR_W + x] */
     uint8_t  pad2;
     uint8_t  vars[LR_VARS_SIZE];  /* +192 (60) */
@@ -1950,7 +1956,20 @@ static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen o
     for (uint32_t i = 4u; i < sizeof(app_state_t); i++)
         p[i] = 0u;
     a->ink = LR_MAX;
+    a->wake = 1u;
     a->magic = APP_MAGIC;
+}
+
+/* App on while the screen is off: the display IRQ does not run. From the main loop (the context of
+ * the stock touch poll), send the stock press event 0x1001D9A0(1) = long press: from screen off it
+ * wakes the UI (0x10010D30) or turns the screen on (0x1001FB04), as a real long press does. */
+static void app_main_step(void) {
+    app_state_t *a = app_state();
+    if (a->magic == APP_MAGIC && a->wake) {
+        a->wake = 0u;
+        if (*RAM_SCREEN_ON == 0u)
+            STOCK_PRESS_EVENT(1u);
+    }
 }
 
 static void app_led(uint32_t cell, uint32_t row, uint32_t col, uint32_t t) {
@@ -2025,4 +2044,5 @@ void trampoline_display(void) {
 }
 #else
 static inline void app_set(uint32_t on) { (void)on; }
+static inline void app_main_step(void) {}
 #endif

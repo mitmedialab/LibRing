@@ -769,6 +769,17 @@ def gate_display(img: bytes) -> dict:
             out.append((cell, row, col, t))
         return sorted(out)
 
+    # app on while the screen is off: one stock long-press event from the main loop; screen on: none
+    press: list[int] = []
+    e.stubs[0x1001D9A0] = lambda e: press.append(e.arg(0))
+    for scr_on, want in ((0, [1]), (1, [])):
+        del press[:]
+        e.mu.mem_write(0x200022E2, bytes([scr_on]))
+        ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
+        main_step(e, 3)
+        check(press == want, f"screen {'on' if scr_on else 'off'}: press events {press} != {want}")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x00\x00")
+    e.mu.mem_write(B.APP_ADDR, bytes(4))
     e.sec47.clear()
     e.mu.mem_write(IDLE, struct.pack("<H", 4))
     e.site(B.H_DISPLAY, allowed=[], label="display (app off)")
@@ -1126,9 +1137,14 @@ GATES = [("static", lambda s, i, y: gate_static(s, i, y)), ("gatt", lambda s, i,
          ("display", lambda s, i, y: gate_display(i)), ("button", lambda s, i, y: gate_button(i))]
 
 
-def run_gates(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:
+def run_gates(stock: bytes, img: bytes, syms: dict[str, int], show: bool = False,
+              stop_on_fail: bool = False) -> dict:
+    import time
     out = {}
-    for name, fn in GATES:
+    for i, (name, fn) in enumerate(GATES):
+        t0 = time.monotonic()
+        if show:
+            print(f"  verify {i + 1}/{len(GATES)} {name} ...", end="", flush=True)
         try:
             out[name] = {"status": "PASS", **fn(stock, img, syms)}
         except Fail as ex:
@@ -1136,6 +1152,10 @@ def run_gates(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:
         except Exception as ex:  # noqa: BLE001
             out[name] = {"status": "ERROR", "detail": f"{type(ex).__name__}: {ex}",
                          "trace": traceback.format_exc(limit=4)}
+        if show:
+            print(f" {out[name]['status']} ({time.monotonic() - t0:.0f} s)", flush=True)
+        if stop_on_fail and out[name]["status"] != "PASS":
+            break
     return out
 
 
@@ -1156,10 +1176,12 @@ def mutations(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:
         "stray_byte": (0x1000, bytes([img[0x1000] ^ 1])),
     }
     res = {}
-    for name, (off, b) in muts.items():
+    for i, (name, (off, b)) in enumerate(muts.items()):
+        print(f"  mutation {i + 1}/{len(muts)} {name} ...", end="", flush=True)
         m = bytearray(img)
         m[off : off + len(b)] = b
-        r = run_gates(stock, bytes(m), syms)
+        r = run_gates(stock, bytes(m), syms, stop_on_fail=True)   # one failing gate is enough
+        print(" caught" if any(v["status"] != "PASS" for v in r.values()) else " NOT CAUGHT", flush=True)
         failed = [k for k, v in r.items() if v["status"] != "PASS"]
         res[name] = failed
     return res
@@ -1168,7 +1190,7 @@ def mutations(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:
 def verify(stock: bytes, img: bytes, syms: dict[str, int], meta: dict, run_mutations: bool = True) -> dict:
     global STAGE
     STAGE = meta.get("stage", 3)
-    gates = run_gates(stock, img, syms)
+    gates = run_gates(stock, img, syms, show=True)
     all_pass = all(v["status"] == "PASS" for v in gates.values())
     if run_mutations and all_pass:
         m = mutations(stock, img, syms)
