@@ -873,13 +873,17 @@ async function readAll() {
 // 2, 0.1 % from 16, 2026-12-04 sweep), and saturates from ~14 with 64 us pulses: manual
 // current 16 with 32 us pulses (~155k), and the app's own heart rate.
 const isSy01 = () => /^LibRing_(SY01|SR16)/.test(device?.name || '');  // PixArt rings: SY01, SR16
-const SY01_CURRENT = 16, SY01_ON_TIME = 16;
+// Manual LED settings per PixArt ring: SY01 current 16 with 32 us pulses (2026-12-04 sweep);
+// SR16 green looks good at current 3-5 with 64 us pulses (user, 2026-12-09). Red/IR: to tune.
+const PIXART_LED = { SY01: { current: 16, onTime: 16 }, SR16: { current: 4, onTime: 32 } };
+const pixartLed = () => PIXART_LED[/^LibRing_SR16/.test(device?.name || '') ? 'SR16' : 'SY01'];
 async function startSensor() {
   traces[0].length = traces[1].length = 0;
   if (isSy01() && $('auto').checked) {
     $('auto').checked = false;
-    current = SY01_CURRENT; $('ontime').value = String(SY01_ON_TIME);
-    log(`${device.name}: manual current ${SY01_CURRENT}, ${2 * SY01_ON_TIME} us pulses (no gain control on this ring)`);
+    const m = pixartLed();
+    current = m.current; $('ontime').value = String(m.onTime);
+    log(`${device.name}: manual current ${m.current}, ${2 * m.onTime} us pulses (no gain control on this ring)`);
   }
   await gatt(() => ppg.startNotifications()); // subscribing starts the sensor (stock setup)
   rateT0 = performance.now(); sampleCount = 0;
