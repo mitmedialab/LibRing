@@ -1833,16 +1833,21 @@ void trampoline_hx_tick_gate(void) {
 /* ---------------------------------------------------------------- stage 4: app (app/main.c)
  * The display timer interrupt (0x10020F74, every 5th tick) calls the stock refresh 0x1001A660 (stock
  * UI drawing + one cell scan). HOOK_DISPLAY replaces that call: while the app owns the screen, its
- * own scan (one cell per call, stock led_on 0x1001A2CC = drive, on-time, release) shows the app's
- * OWN buffer (the stock UI keeps drawing into the stock framebuffer 0x20002C9C, unseen), and the
- * stock screen timeout is held off: the UI tick 0x10019E28 counts idle ticks in the halfword
+ * own scan lights one cell per call from the app's OWN screen buffer (the stock UI keeps drawing into
+ * the stock framebuffer 0x20002C9C, unseen), with a per-dot on-time = 16 grey levels: app_led() is
+ * the stock led_on 0x1001A2CC (pin table 0x1002B6BF, mirrored index unless [0x200021E0] != 0 or the
+ * page [0x200021E3] is 0x19; drive 0x10016504, release 0x10016360) with its on-time delay
+ * 0x1001E27C(n) taken from APP_ONTIME[level] instead of the brightness byte 0x2000235A (stock n:
+ * 1 / 10 / 20 for brightness 1 / 2 / 3).
+ * The stock screen timeout is held off: the UI tick 0x10019E28 counts idle ticks in the halfword
  * 0x200021F8 and turns the screen off (0x1001A818) at the limit from 0x1001ED6C (5 by default;
  * actions at counts 1, 2, 5): the app caps the count at 3.
  * Control Point [A2, 1, 0] = app on, [A2, 0, 0] = off; a disconnect or a reboot turns it off.
  * Off = screen off, the stock way: the app goes blank ("closing") and sets the idle count to
  * APP_IDLE_CLOSE, so the next UI tick turns the screen off through its own timeout path; the next
  * screen-on resets the count (0x1001AAF4) and the stock UI is back.
- * App RAM: 128 B at 0x20007EC0 (above the patch state; still power-up noise on the live ring =
+ * Long press (APP_LONG_FRAMES, ~1.5 s) while the app is on: the stock UI gets the screen back at once.
+ * App RAM: 256 B at 0x20007EC0 (above the patch state; still power-up noise on the live ring =
  * never written by the stock code). */
 #if PATCH_STAGE >= 4
 #include "../app/libring.h"
@@ -1850,11 +1855,22 @@ void trampoline_hx_tick_gate(void) {
 #define APP_MAGIC            0x41505031u /* 'APP1' */
 #define STOCK_DISPLAY        ((fn_void_t)0x1001A661u)
 #define STOCK_LED_IDLE       ((fn_void_t)0x1001A259u)
-typedef void (*fn_led_on_t)(uint32_t cell, uint32_t row, uint32_t col);
-#define STOCK_LED_ON         ((fn_led_on_t)0x1001A2CDu)
+typedef void (*fn_pin_set_t)(uint32_t pin, uint32_t level);
+typedef void (*fn_pin_rel_t)(uint32_t pin, uint32_t a, uint32_t b);
+typedef void (*fn_delay_t)(uint32_t n);
+#define STOCK_PIN_SET        ((fn_pin_set_t)0x10016505u)
+#define STOCK_PIN_REL        ((fn_pin_rel_t)0x10016361u)
+#define STOCK_LED_DELAY      ((fn_delay_t)0x1001E27Du)
+#define STOCK_LED_PINS       ((const uint8_t *)0x1002B6BFu)
+#define RAM_DISP_FLAG        ((volatile uint8_t *)0x200021E0u)
+#define RAM_PAGE             ((volatile uint8_t *)0x200021E3u)
 #define RAM_UI_IDLE          ((volatile uint16_t *)0x200021F8u) /* 0x200021E0 + 0x18: UI idle ticks */
 #define APP_IDLE_CAP         3u
 #define APP_IDLE_CLOSE       0x7000u     /* far past any stock timeout */
+#define APP_LONG_FRAMES      40u         /* ~1.5 s at ~27 frames/s */
+
+/* on-time per grey level, stock units (brightness 3 = 20); first guess, to calibrate by camera */
+static const uint8_t APP_ONTIME[16] = {0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20};
 
 typedef struct {
     uint32_t magic;          /* +0  APP_MAGIC while on */
@@ -1862,20 +1878,55 @@ typedef struct {
     uint8_t  started;        /* +8  app_setup() done */
     uint8_t  cell;           /* +9  next cell to scan */
     uint8_t  closing;        /* +10 app off: blank until the stock timeout turns the screen off */
-    uint8_t  pad[5];
-    uint8_t  cols[32];       /* +16 the app's screen: LR_W columns, bit 0 = top row */
-    uint8_t  vars[LR_VARS_SIZE]; /* +48 */
-    uint8_t  pad2[16];
+    uint8_t  ink;            /* +11 lr_ink level */
+    uint8_t  press;          /* +12 frames the button has been held */
+    uint8_t  pad[3];
+    uint8_t  screen[LR_W * LR_H]; /* +16 (175) grey levels, [y * LR_W + x] */
+    uint8_t  pad2;
+    uint8_t  vars[LR_VARS_SIZE];  /* +192 (60) */
+    uint32_t end;            /* +252 */
 } app_state_t;
-_Static_assert(sizeof(app_state_t) == 128u, "app state is 128 bytes");
+_Static_assert(sizeof(app_state_t) == 256u, "app state is 256 bytes");
 
 static inline app_state_t *app_state(void) { return (app_state_t *)APP_ADDR; }
 
 uint32_t lr_frame(void) { return app_state()->frame; }
 void *lr_vars(void) { return app_state()->vars; }
-uint8_t *lr_cols(void) { return app_state()->cols; }
+uint8_t *lr_screen(void) { return app_state()->screen; }
+uint8_t *lr_ink_ptr(void) { return &app_state()->ink; }
 int lr_button(void) { return (int)patch_touch_read(BTN_GPIO); }
 uint16_t lr_battery_mv(void) { return *RAM_BATT_MV; }
+
+/* Cortex-M0 has no divide: the compiler calls these for / and % in app code. */
+__attribute__((used)) uint64_t __aeabi_uidivmod(uint32_t n, uint32_t d) {
+    uint32_t q = 0u, r = 0u;
+    if (d == 0u)
+        return 0u;
+    for (int b = 31; b >= 0; b--) {
+        r = (r << 1) | (n >> b & 1u);
+        if (r >= d) {
+            r -= d;
+            q |= 1u << b;
+        }
+    }
+    return (uint64_t)r << 32 | q;           /* r0 = quotient, r1 = remainder */
+}
+__attribute__((used)) uint32_t __aeabi_uidiv(uint32_t n, uint32_t d) {
+    return (uint32_t)__aeabi_uidivmod(n, d);
+}
+__attribute__((used)) int64_t __aeabi_idivmod(int32_t n, int32_t d) {
+    uint32_t un = n < 0 ? 0u - (uint32_t)n : (uint32_t)n, ud = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
+    uint64_t qr = __aeabi_uidivmod(un, ud);
+    uint32_t q = (uint32_t)qr, r = (uint32_t)(qr >> 32);
+    if ((n < 0) != (d < 0))
+        q = 0u - q;
+    if (n < 0)
+        r = 0u - r;
+    return (int64_t)((uint64_t)r << 32 | q);
+}
+__attribute__((used)) int32_t __aeabi_idiv(int32_t n, int32_t d) {
+    return (int32_t)(uint32_t)__aeabi_idivmod(n, d);
+}
 
 #include "../app/libring.c"
 #include "../app/main.c"
@@ -1896,7 +1947,21 @@ static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen o
     uint8_t *p = (uint8_t *)a;
     for (uint32_t i = 4u; i < sizeof(app_state_t); i++)
         p[i] = 0u;
+    a->ink = LR_MAX;
     a->magic = APP_MAGIC;
+}
+
+static void app_led(uint32_t cell, uint32_t row, uint32_t col, uint32_t t) {
+    uint32_t i = (*RAM_DISP_FLAG == 0u && *RAM_PAGE != 0x19u)
+                 ? (4u - cell) * 70u + (6u - row) * 10u + (4u - col) * 2u     /* stock: mirrored */
+                 : cell * 70u + row * 10u + col * 2u;
+    uint32_t an = STOCK_LED_PINS[i], ca = STOCK_LED_PINS[i + 1u];
+    STOCK_PIN_SET(an, 1u);
+    STOCK_PIN_SET(ca, 0u);
+    STOCK_LED_DELAY(t);
+    STOCK_PIN_SET(ca, 1u);
+    STOCK_PIN_REL(an, 1u, 0u);
+    STOCK_PIN_REL(ca, 1u, 0u);
 }
 
 static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .text: may sit in sector 47 */
@@ -1907,17 +1972,26 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
     }
     if (c == 0u) {
         a->frame++;
+        if (lr_button()) {
+            if (++a->press >= APP_LONG_FRAMES) {
+                a->magic = 0u;                  /* long press: stock UI back at once */
+                STOCK_LED_IDLE();
+                return;
+            }
+        } else {
+            a->press = 0u;
+        }
         app_loop();
     }
     if (*RAM_UI_IDLE > APP_IDLE_CAP)
         *RAM_UI_IDLE = APP_IDLE_CAP;            /* stock screen timeout held off */
     STOCK_LED_IDLE();
-    for (uint32_t col = 0u; col < 5u; col++) {
-        uint32_t bits = a->cols[c * 5u + col];
-        for (uint32_t row = 0u; row < LR_H; row++)
-            if (bits >> row & 1u)
-                STOCK_LED_ON(c, row, col);
-    }
+    for (uint32_t col = 0u; col < 5u; col++)
+        for (uint32_t row = 0u; row < LR_H; row++) {
+            uint32_t v = a->screen[row * LR_W + c * 5u + col] & 15u;
+            if (v)
+                app_led(c, row, col, APP_ONTIME[v]);
+        }
     a->cell = (uint8_t)(c + 1u >= 5u ? 0u : c + 1u);
 }
 

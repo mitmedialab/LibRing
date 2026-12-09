@@ -51,8 +51,8 @@ SEC46_END = 0x2F000
 MAX_IMAGE_END = 0x30000
 STATE_ADDR = 0x20007DC0       # 256 B scratch above the stack (probed free on 2.5.9, same ROM)
 STATE_SIZE = 0x100
-APP_ADDR = 0x20007EC0         # stage 4 app state, 128 B (still power-up noise on the live ring: never written)
-APP_SIZE = 0x80
+APP_ADDR = 0x20007EC0         # stage 4 app state, 256 B (still power-up noise on the live ring: never written)
+APP_SIZE = 0x100
 
 # GATT tables: stock region (CCCD table .. value terminator), see re/ble_gatt.md
 GATT_START = 0x2B128

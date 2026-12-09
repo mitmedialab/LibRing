@@ -8,6 +8,14 @@ App off = **screen off** (the stock way: the app goes blank and sets the idle co
 next UI tick turns the screen off); the next stock wake-up (long press: a tap is ignored while the
 screen is off) shows the stock UI again. Camera checked, labeled videos in `recordings/`.
 
+**Grey levels (16) + long press: live** (video `recordings/ringcam_20261208_220829_labeled.mp4`):
+the demo scrolls "LibRing" then shows a ramp (levels 0..15); a long press (~1.5 s) gave the screen
+back to the stock UI after 1.7 s. Levels = per-dot on-time (`APP_ONTIME`, stock units, 20 = stock
+brightest), driven by `app_led()` (copy of the stock led_on). **Not calibrated**: the phone camera
+saturates on the LEDs (column profile only ~140 -> ~180 across the ramp); the fixed GPIO-call
+overhead per dot probably makes the low levels too bright. `/` and `%` work in app code
+(`__aeabi_*div*` in the patch).
+
 How it works: the display timer interrupt (0x10020F74) calls the stock refresh 0x1001A660 every 5th
 tick; stage 4 hooks that call. While the app is on, it scans the framebuffer itself (one cell per
 call, stock `led_on`) from the app's **own buffer** (`lr_cols()`, 1 byte per column), and calls
@@ -28,10 +36,9 @@ unused). verify.py gate "display" (also: the app never writes the stock framebuf
 One character = one 5 x 7 cell, so 5 characters fit; longer text scrolls.
 
 ## Next steps
-1. Long press = give the screen back to the stock UI (today: `A2 00 00`, disconnect, reboot).
+1. Calibrate the grey levels (eye, or camera with low exposure); maybe a longer max on-time.
 2. Frame rate measured: **~27 frames/s** (frame counter +120 in 4.5 s; 5 cells per frame = ~133
    cell scans/s, same as the stock scan). `lr_millis()` ~ `lr_frame() * 37` until a real clock.
-3. Grey levels: the display timer period and the LED on-time both follow a mode byte (1/2/3,
-   0x10019CC0 = brightness?); per-dot on-time or PWM over frames.
+3. (done: grey levels, 16 per dot; brightness byte 0x2000235A = 1/2/3 -> stock on-time 1/10/20)
 4. Animations: frames in flash from `make flash` (GIF -> columns tool), later uploaded over BLE.
 5. A `Makefile` with `make` / `make flash`.

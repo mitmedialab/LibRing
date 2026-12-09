@@ -1,27 +1,36 @@
-/* libring.c -- display helpers. They draw into the app's own screen buffer lr_cols()
- * (LR_W bytes, one per column, bit 0 = top row); the patch scans it onto the LEDs. */
+/* libring.c -- display helpers. They draw into the app's own screen lr_screen()
+ * (LR_W * LR_H bytes, grey level 0..15 per dot); the patch scans it onto the LEDs. */
 #include "libring.h"
 #include "font5x7.h"
 
+uint8_t *lr_ink_ptr(void);                   /* in the patch: current ink level */
+
 void lr_clear(void) {
-    uint8_t *c = lr_cols();
-    for (int x = 0; x < LR_W; x++)
-        c[x] = 0;
+    uint8_t *s = lr_screen();
+    for (int i = 0; i < LR_W * LR_H; i++)
+        s[i] = 0;
+}
+
+void lr_grey(int x, int y, int level) {
+    if ((unsigned)x < LR_W && (unsigned)y < LR_H)
+        lr_screen()[y * LR_W + x] = (uint8_t)(level < 0 ? 0 : level > LR_MAX ? LR_MAX : level);
+}
+
+int lr_get(int x, int y) {
+    return ((unsigned)x < LR_W && (unsigned)y < LR_H) ? lr_screen()[y * LR_W + x] : 0;
+}
+
+void lr_ink(int level) {
+    *lr_ink_ptr() = (uint8_t)(level < 0 ? 0 : level > LR_MAX ? LR_MAX : level);
 }
 
 void lr_pixel(int x, int y, int on) {
-    if ((unsigned)x < LR_W && (unsigned)y < LR_H) {
-        uint8_t *c = lr_cols();
-        if (on)
-            c[x] |= (uint8_t)(1u << y);
-        else
-            c[x] &= (uint8_t)~(1u << y);
-    }
+    lr_grey(x, y, on ? *lr_ink_ptr() : 0);
 }
 
 static void put_col(int x, uint8_t bits) {
-    if ((unsigned)x < LR_W)
-        lr_cols()[x] = bits & 0x7Fu;
+    for (int y = 0; y < LR_H; y++)
+        lr_pixel(x, y, bits >> y & 1);
 }
 
 int lr_char(int x, char c) {
@@ -50,4 +59,4 @@ void lr_bitmap(const uint8_t *cols, int n) {
     for (int x = 0; x < n && x < LR_W; x++)
         put_col(x, cols[x]);
 }
-/* lr_frame, lr_vars, lr_cols, lr_button, lr_battery_mv: in patch/sr16_patch255.c (patch state) */
+/* lr_frame, lr_vars, lr_screen, lr_ink_ptr, lr_button, lr_battery_mv: in patch/sr16_patch255.c */

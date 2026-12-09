@@ -733,39 +733,93 @@ def gate_button(img: bytes) -> dict:
 
 def gate_display(img: bytes) -> dict:
     """Stage 4: the display IRQ hook calls the stock refresh unless the app owns the screen
-    (Control Point A2); then the app draws into its own buffer (never the stock framebuffer), exactly
-    its dots are lit, one cell per call, and the stock idle count is capped (no screen timeout)."""
+    (Control Point A2). App on: it draws into its own buffer (never the stock framebuffer), each call
+    lights exactly one cell's dots with the on-time of their grey level (decoded at pin level, both
+    stock orientations), the stock idle count is capped (no screen timeout), and a long press gives
+    the screen back. App off / disconnect: blank, then the stock timeout path; reboot: off."""
     if STAGE < 4:
         return {"stage": STAGE, "app": "off"}
     e, sim = make_sim(img)
     g = parse_gatt(img)
     ctrl_h = next(vh for dh, p, vh, u in g["chars"] if u == B.UUID_CTRL)
-    COLS, IDLE, n = B.APP_ADDR + 16, 0x200021F8, {"stock": 0, "idle": 0}
-    led: list[tuple[int, int, int]] = []
+    SCR, IDLE, FLAG, PAGE = B.APP_ADDR + 16, 0x200021F8, 0x200021E0, 0x200021E3
+    pins = e.rd(0x1002B6BF, 350)
+    where = {(pins[2 * k], pins[2 * k + 1]): (k // 35, k % 35 // 5, k % 5) for k in range(175)}
+    check(len(where) == 175, "LED pin pairs not unique")
+    n = {"stock": 0, "idle": 0}
+    ops: list[tuple] = []
     e.stubs[0x1001A660] = lambda e: n.__setitem__("stock", n["stock"] + 1)
     e.stubs[0x1001A258] = lambda e: n.__setitem__("idle", n["idle"] + 1)
-    e.stubs[0x1001A2CC] = lambda e: led.append((e.arg(0), e.arg(1), e.arg(2)))
+    e.stubs[0x10016504] = lambda e: ops.append(("set", e.arg(0), e.arg(1)))
+    e.stubs[0x10016360] = lambda e: ops.append(("rel", e.arg(0), e.arg(1), e.arg(2)))
+    e.stubs[0x1001E27C] = lambda e: ops.append(("delay", e.arg(0)))
+
+    def lit(mirrored: bool) -> list[tuple[int, int, int, int]]:
+        out = []
+        check(len(ops) % 6 == 0, f"LED op sequence {ops[:8]}")
+        for k in range(0, len(ops), 6):
+            o = ops[k:k + 6]
+            an, ca, t = o[0][1], o[1][1], o[2][1]
+            check(o[0] == ("set", an, 1) and o[1] == ("set", ca, 0) and o[2][0] == "delay"
+                  and o[3] == ("set", ca, 1) and o[4] == ("rel", an, 1, 0) and o[5] == ("rel", ca, 1, 0),
+                  f"LED op sequence {o}")
+            cell, row, col = where[(an, ca)]
+            if mirrored:
+                cell, row, col = 4 - cell, 6 - row, 4 - col
+            out.append((cell, row, col, t))
+        return sorted(out)
+
     e.sec47.clear()
     e.mu.mem_write(IDLE, struct.pack("<H", 4))
     e.site(B.H_DISPLAY, allowed=[], label="display (app off)")
-    check(n["stock"] == 1 and not led, f"app off: stock refresh {n['stock']}, leds {len(led)}")
+    check(n["stock"] == 1 and not ops, f"app off: stock refresh {n['stock']}, leds {len(ops)}")
     check(struct.unpack("<H", e.rd(IDLE, 2))[0] == 4, "app off touched the idle count")
     check(not e.sec47, f"display (app off) ran code at >= 0x2F000: {[hex(a) for a in e.sec47]}")
     ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
-    seen = set()
-    for i in range(5 * 48):                         # 48 frames
-        del led[:]
+    seen, times = set(), {}
+    for i in range(5 * 300):                        # 300 frames: text (~240), then the grey ramp
+        mirrored = (i // 5) % 3 == 2
+        e.mu.mem_write(FLAG, bytes([0 if mirrored else 1]))
+        e.mu.mem_write(PAGE, bytes([3]))
         e.mu.mem_write(IDLE, struct.pack("<H", 9 if i % 7 == 0 else 2))
+        del ops[:]
         e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (app on)")
-        cols = e.rd(COLS, 25)
+        scr = e.rd(SCR, 175)
         cell = i % 5
-        want = sorted((cell, r, c) for c in range(5) for r in range(7) if cols[cell * 5 + c] >> r & 1)
-        check(sorted(led) == want, f"call {i}: lit {sorted(led)[:4]} != app buffer {want[:4]}")
+        got = lit(mirrored)
+        want_dots = sorted((cell, r, c) for r in range(7) for c in range(5) if scr[r * 25 + cell * 5 + c] & 15)
+        check([d[:3] for d in got] == want_dots, f"call {i}: lit {got[:3]} != app screen {want_dots[:3]}")
+        for cl, r, c, t in got:
+            lvl = scr[r * 25 + cl * 5 + c] & 15
+            check(times.setdefault(lvl, t) == t, f"level {lvl}: on-time {t} != {times[lvl]}")
+            seen.add((cl, r, c))
         idle = struct.unpack("<H", e.rd(IDLE, 2))[0]
         check(idle == (3 if i % 7 == 0 else 2), f"call {i}: idle count {idle}")
-        seen |= set(led)
+    lv = sorted(times)
+    check(lv == list(range(1, 16)), f"grey levels seen {lv}")
+    check([times[k] for k in lv] == sorted(times[k] for k in lv) and len(set(times.values())) == 15,
+          f"on-times not increasing with the level: {times}")
     check(n["stock"] == 1, "stock refresh ran while the app owns the screen")
-    check(n["idle"] == 5 * 48 and seen, f"app on: idle {n['idle']}, dots lit {len(seen)}")
+    check(n["idle"] == 5 * 300 and seen, f"app on: idle {n['idle']}, dots lit {len(seen)}")
+    # long press: the stock UI gets the screen back at once (no blank phase)
+    e.mu.mem_write(FLAG, b"\x01")
+    sim["btn"] = 1
+    for i in range(5 * 45):
+        e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (long press)")
+    sim["btn"] = 0
+    check(n["stock"] > 1, "long press did not give the screen back")
+    k = n["stock"]
+    e.site(B.H_DISPLAY, allowed=[], label="display (after long press)")
+    check(n["stock"] == k + 1, "app came back after the long press")
+    # short presses do not
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
+    k = n["stock"]
+    for i in range(5 * 60):
+        sim["btn"] = 1 if (i // 5) % 30 < 20 else 0       # 20 frames held, 10 released
+        e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (short presses)")
+    sim["btn"] = 0
+    check(n["stock"] == k, "short presses gave the screen back")
+
     # app off (A2 00 or disconnect) = screen off the stock way: blank, idle count far past the
     # timeout; the next screen-on (count reset to 0) gives the stock UI back
     def off_cycle(how: str) -> None:
@@ -777,9 +831,9 @@ def gate_display(img: bytes) -> dict:
         idle = struct.unpack("<H", e.rd(IDLE, 2))[0]
         check(idle == 0x7000, f"{how}: idle count {idle:#x} after app off")
         for _ in range(7):
-            del led[:]
+            del ops[:]
             e.site(B.H_DISPLAY, allowed=[], label=f"display (closing, {how})")
-            check(not led and n["stock"] == k, f"{how}: not blank while closing")
+            check(not ops and n["stock"] == k, f"{how}: not blank while closing")
         e.mu.mem_write(IDLE, struct.pack("<H", 5))       # stock timeout: screen off sets the count
         e.mu.mem_write(IDLE, struct.pack("<H", 0))       # next screen-on resets it
         e.site(B.H_DISPLAY, allowed=[], label=f"display (screen on again, {how})")
@@ -795,7 +849,7 @@ def gate_display(img: bytes) -> dict:
     k = n["stock"]
     e.site(B.H_DISPLAY, allowed=[], label="display (after boot)")
     check(n["stock"] == k + 1, "app resumed after a reset")
-    return {"dots_lit": len(seen), "frames": 48}
+    return {"dots_lit": len(seen), "frames": 300, "ontime": [times[k] for k in lv]}
 
 
 def gate_acc(img: bytes) -> dict:

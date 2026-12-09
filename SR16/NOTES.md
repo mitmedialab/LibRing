@@ -215,3 +215,5 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   0x200021F8 at 3 (timeout at 5 in the UI tick 0x10019E28): no screen timeout. App off = screen off
   (blank + idle count 0x7000, the stock timeout path does the rest); a long press brings the stock
   UI back. Details: app/README.md.
+- 16 grey levels (per-dot on-time, own copy of led_on) + long press = stock UI back: live; levels
+  not calibrated (the phone camera saturates).

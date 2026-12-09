@@ -1,9 +1,10 @@
 /* main.c -- your ring app. Build: cd ../patch && python3 build.py --stage 4
- * "LibRing" is 35 columns wide and the screen 25: it scrolls. */
+ * Demo: "LibRing" scrolls once, then a grey ramp (levels 0..15) for 3 s, again and again. */
 #include "libring.h"
 
 struct vars {                                 /* app state lives here (no static variables) */
     int scroll;
+    int ramp;                                 /* frames left showing the ramp */
 };
 
 void app_setup(void) {
@@ -12,10 +13,19 @@ void app_setup(void) {
 
 void app_loop(void) {
     struct vars *v = lr_vars();
+    if (v->ramp) {
+        if (--v->ramp == 0)
+            v->scroll = 0;
+        return;
+    }
     if (lr_frame() % 4u)                      /* one column every 4 frames (~27 frames/s) */
         return;
     lr_clear();
     lr_text(LR_W - v->scroll, "LibRing");
-    if (++v->scroll > LR_W + lr_text_width("LibRing"))
-        v->scroll = 0;
+    if (++v->scroll > LR_W + lr_text_width("LibRing")) {
+        for (int x = 0; x < LR_W; x++)        /* ramp: 16 levels over the 25 columns */
+            for (int y = 0; y < LR_H; y++)
+                lr_grey(x, y, x * LR_MAX / (LR_W - 1));
+        v->ramp = 80;                         /* ~3 s */
+    }
 }
