@@ -36,7 +36,7 @@ flash: build
 	    echo "ring connected (web app?): disconnect it first"; exit 1; fi
 	@echo "== 3/4 flash over BLE to $(RING) (~2.5 min)"
 	@for t in 1 2 3; do \
-	    python3 ../../SY01/tools/sy01_ota.py flash $(BIN) $(RING) --yes --ver 2.5.5 --max-size 0x30000 \
+	    python3 ../../SY01/tools/sy01_ota.py flash $(BIN) $(RING) --yes --ver 2.5.5 --max-size 0x30000 --fast \
 	        && exit 0; \
 	    echo "== flash attempt $$t failed (nothing written before the commit): BLE scan, retry"; \
 	    bluetoothctl --timeout 8 scan on >/dev/null 2>&1; \

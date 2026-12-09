@@ -169,6 +169,10 @@ class AttLink:
         await self._cmd(f"r {self.H:x} {b.hex()}")
         await self._wait_resp(0x13)
 
+    async def write_cmd(self, b):
+        """ATT write command (no response): data chunks with --fast."""
+        await self._cmd(f"w {self.H:x} {b.hex()}")
+
     async def read(self):
         await self._cmd(f"R {self.H:x}")
         r = await self._wait_resp(0x0B)
@@ -238,7 +242,7 @@ async def cmd_info(addr):
             print(f"   version tag {r[4:9]!r}  sum16 0x{struct.unpack_from('<H', r, 9)[0]:04x}")
 
 
-async def cmd_flash(path, addr, verbose, ver):
+async def cmd_flash(path, addr, verbose, ver, fast=False):
     fw = open(path, "rb").read()
     sp, reset, errs = check_image(fw)
     if errs:
@@ -269,7 +273,7 @@ async def cmd_flash(path, addr, verbose, ver):
                     if off >= obj_end:
                         break
                     part = fw[off:min(off + chunk, obj_end)]
-                    await L.write(part)
+                    await (L.write_cmd(part) if fast else L.write(part))   # the ring's ack (17) still paces
                     s = (s + sum(part)) & 0xFFFF
                     off += len(part)
                 r = await L.notify(WRITE)
@@ -303,6 +307,7 @@ def main():
     ap.add_argument("--yes", action="store_true", help="required for flash")
     ap.add_argument("--ver", help="5-char version tag stored in the boot record, e.g. 2.1.4")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--fast", action="store_true", help="data chunks as write commands (no write response)")
     ap.add_argument("--max-size", type=lambda x: int(x, 0), help="bank size limit (default 0x2F000)")
     a = ap.parse_args()
     if a.max_size:
@@ -323,7 +328,7 @@ def main():
         ver = (a.ver or "").encode()
         if len(ver) != 5 or 0 in ver:
             sys.exit("--ver must be exactly 5 non-NUL characters (e.g. 2.1.4)")
-        asyncio.run(cmd_flash(a.args[0], a.args[1], a.verbose, ver + bytes(5)))
+        asyncio.run(cmd_flash(a.args[0], a.args[1], a.verbose, ver + bytes(5), a.fast))
 
 
 if __name__ == "__main__":

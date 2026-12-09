@@ -865,6 +865,8 @@ async function pixartUpload(ring, image, progress) {
     await ch.startNotifications();
     await sleep(1000); // the ring's MTU exchange
     const write = (b) => { if (gone) throw new Error('disconnected'); return ch.writeValueWithResponse(b); };
+    // data chunks: no write response (the ring's checksum ack after each PRN group still paces them): ~25 % faster
+    const writeData = (b) => { if (gone) throw new Error('disconnected'); return ch.writeValueWithoutResponse(b); };
     const read = async () => new Uint8Array((await ch.readValue()).buffer);
     const notify = async (op, ms = 15000) => {
       const end = performance.now() + ms;
@@ -909,7 +911,7 @@ async function pixartUpload(ring, image, progress) {
       while (off < objEnd) {
         for (let k = 0; k < prn && off < objEnd; k++) {
           const part = fwb.subarray(off, Math.min(off + chunk, objEnd));
-          await write(part);
+          await writeData(part);
           for (const v of part) sum = (sum + v) & 0xFFFF;
           off += part.length;
         }

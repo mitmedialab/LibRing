@@ -340,3 +340,22 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   RAM (1) or mapped flash (2); offset = ((a & 0x1F) << 8 | b) << 6. `sr16_libring.py dump ADDR
   START LEN FILE`: 32 KB of RAM in 168 s (was ~1 h with 6-B peeks).
 - The laptop adapter got stuck again after many connect/scan cycles: `bluetoothctl power off/on`.
+
+## Faster updates, RSSI (full RAM + ROM), power estimate (2026-12-09 evening)
+
+- **Faster PixArt OTA**: data chunks as ATT write commands (no write response); the ring's
+  checksum ack (17) after each PRN group still paces them (PRN 1, 100 B chunks: no overrun).
+  `sy01_ota.py --fast`: 97 s instead of 131 s (default in `make flash`). Web flasher
+  (writeValueWithoutResponse for data): upload ~100 s instead of ~132 s, live on Chrome/Linux.
+  Next lever: the connection interval during the update (not measurable without btmon/root).
+- **RSSI**: 5 full RAM dumps (32 KB each, bulk read, ring connected, laptop ~0.5 m): 1374
+  changing bytes, **none signed -100..-30**; a few 30..100 values in the stack area only.
+  **Mask ROM dumped** (64 KB, scratchpad only, not in git): valid vector table (SP 0x20001B80,
+  reset 0x70DD), only ~30 KB used, flash routines (0x5358...), no HCI 0x1405 / RSSI. The link
+  layer's RSSI is probably only in radio registers: not reachable without the radio register map.
+- **Power, advertising 0.625 s vs 1.25 s** (estimate, not measured): an advertising event (3
+  channels + scan response for active scanners) costs ~10-20 uC -> ~16-32 uA at 0.625 s vs
+  ~8-16 uA at 1.25 s: saves ~8-16 uA. Against an idle ring average of maybe 100-200 uA (sensors,
+  RTC, display wakes), that's ~5-10 % more battery life; with the screen on (mA) it's noise.
+  Cost: slower discovery and reconnects (web apps, flasher). The interval is the immediate at
+  0x10013E1E (`movs r2,#0x7d; lsls r2,#3` = 1000 units): a 1-instruction patch if wanted.
