@@ -755,11 +755,17 @@ def gate_button(img: bytes) -> dict:
           f"flash reads {reads[:3]} ({len(reads)})")
     # bulk read [A4, a, b] + read: 64-byte units, regions ROM / RAM / flash, MTU and region end
     e.mu.mem_write(0x20000100, bytes(range(128)))
+    try:
+        e.mu.mem_map(0x40030000, 0x1000)        # modem registers (peripheral region 3)
+    except Exception:
+        pass
+    e.mu.mem_write(0x40030000, bytes(range(255, 127, -1)))
     mtu0 = sim["mtu"]
     for mtu, a_, b_, addr, n_ in ((185, 0x20, 0x04, 0x20000100, 128), (23, 0x20, 0x04, 0x20000100, 22),
                                   (185, 0x21, 0xFF, 0x20007FC0, 64), (185, 0x22, 0x00, None, 0),
                                   (185, 0x00, 0x00, 0x0, 128), (185, 0x40, 0x01, BASE + 0x40, 128),
-                                  (185, 0x1F, 0xFF, None, 0)):
+                                  (185, 0x1F, 0xFF, None, 0),
+                                  (185, 0x6C, 0x00, 0x40030000, 128), (185, 0x70, 0x00, None, 0)):
         sim["mtu"] = mtu
         ev_write(e, 0x686A, ctrl_h, bytes([0xA4, a_, b_]))
         ev_read(e, 0x686A, ctrl_h)

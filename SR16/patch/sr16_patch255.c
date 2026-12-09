@@ -958,7 +958,8 @@ void patch_main_step(void) {
 
 /* Bulk memory read (Control Point [A4, a, b], then a read): a = region << 5 | offset bits 13..9,
  * b = offset bits 8..1 ... in 64-byte units: offset = ((a & 0x1F) << 8 | b) << 6. Regions: 0 mask ROM
- * (0x0, 64 KB), 1 RAM (0x20000000, 32 KB), 2-3 flash as mapped (0x10000000, 512 KB). Returns up
+ * (0x0, 64 KB), 1 RAM (0x20000000, 32 KB), 2 flash as mapped (0x10000000, 512 KB), 3 peripherals
+ * (0x40000000, 256 KB: register reads may have side effects, read only known blocks). Returns up
  * to 128 B (MTU - 1), fewer at the region end, none past it. Read-only: the RSSI hunt, ROM study. */
 SEC46_NOINLINE
 static void bulk_reply(patch03b_state_t *st) {
@@ -972,6 +973,9 @@ static void bulk_reply(patch03b_state_t *st) {
     } else if (reg == 1u) {
         base = 0x20000000u;
         size = 0x8000u;
+    } else if (reg == 3u) {
+        base = 0x40000000u; /* peripherals: link layer 0x40020000, modem 0x40030000 (RSSI search) */
+        size = 0x40000u;
     }
     uint32_t n = 128u;
     uint32_t mtu = STOCK_GET_MTU();

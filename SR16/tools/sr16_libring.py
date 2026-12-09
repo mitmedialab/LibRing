@@ -335,13 +335,13 @@ def show_ppg(d):
     return f"ppg seq {d[0]:3} n {d[1]:2} fifo {d[2]:2} led {d[3]} rate {int.from_bytes(d[16:18], 'little') / 100} Hz len {len(d)}"
 
 
-REGION_BASE = {0: 0x00000000, 1: 0x20000000, 2: 0x10000000}   # bulk read regions (A4)
+REGION_BASE = {0: 0x00000000, 1: 0x20000000, 2: 0x10000000, 3: 0x40000000}   # bulk read regions (A4)
 
 
 async def bulk(L, addr, n):
     """Read n bytes from ROM (0x0..0xFFFF), RAM (0x20000000..) or mapped flash (0x10000000..) with
     the Control Point bulk read [A4, a, b] (64-byte aligned blocks, up to 128 B per read)."""
-    reg = 1 if addr >= 0x20000000 else 2 if addr >= 0x10000000 else 0
+    reg = 3 if addr >= 0x40000000 else 1 if addr >= 0x20000000 else 2 if addr >= 0x10000000 else 0
     out = b""
     a0 = addr - REGION_BASE[reg]
     off = a0 & ~63
