@@ -256,3 +256,24 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   3 runs); the accel packet's RSSI byte is 127 (unknown) on the SR16; `sr16_libring.py` sometimes
   fails its first ATT read ("att:"), a retry works. Pre-existing: sleep-recognition page exception
   (`nav-classify` missing).
+
+## Triple tap + power pause (2026-12-09, live on the ring)
+
+- **Triple tap** (app off, stock screen on): 3 presses of 2..53 display calls (15..400 ms), all
+  within 200 calls (~1.5 s) -> app on. Detector `tap_detect()` runs in the display hook (always-on
+  part: it reads the touch with `patch_touch_read`, not `lr_button`, which may sit in sector 47).
+- The **display hook does not run while the screen is off**, and the stock only wakes the screen
+  on a **long hold** (a 0.12-0.6 s simulated tap did not wake it). So from screen off: hold until
+  the screen lights, then triple tap. The hold itself is too long to count as a tap.
+- `0x200022E2` is **not** a general screen-on flag: it stays 0 after a touch wake (set by the
+  long-press wake path 0x10010D98 only). Wake detection uses the stock idle count
+  (`0x200021F8`, seconds since the last touch): last seen >= 3 then lower = wake.
+- The cached tick at `0x200022C0` (written by 0x10020E98) read 0 live: not a usable clock.
+- Live test over BLE: a simulated tap (`A1 1`, `A1 0`, with responses) takes ~0.75 s, so 3 taps
+  barely fit the window; write-without-response on the Control Point broke the link (ring fine).
+- **Pause**: app on + no touch + |acc - ref| sum <= 650 raw (~0.08 g) for 810 frames (~30 s)
+  -> closing = 2, blank, stock idle count 0x7000 (stock screen-off path), accel back to 500 ms
+  (`app_wants_acc()` is false while closing). Next screen-on -> resume (closing 0, press = 255:
+  ignore the button until released, so the waking long press does not exit the app at once).
+- **Library API static in the patch** (`LR_API static`): functions an app doesn't use are dropped
+  (fluid: patch 9504 -> 8444 B with the new code).

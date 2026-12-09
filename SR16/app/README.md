@@ -46,7 +46,14 @@ make map                            # what fills the firmware image (ASCII bars,
 make noanim                         # back to the LibRing demo
 ```
 The app keeps running after the BLE disconnect; a long press (~1.5 s) gives the screen back to the
-stock UI. Animations (2026-12-08): `examples/wave.gif` (16 levels, smooth to the eye) and
+stock UI.
+
+**Back to the app from the stock UI: triple tap** (3 short taps within ~1.5 s, screen on). If the
+screen is off, wake it the stock way first (hold until it lights), then triple tap.
+
+**Power pause:** after ~30 s with no touch and no tilt, the app pauses: screen off the stock way,
+accelerometer back to the stock 2 per second. The next screen wake (long press) resumes the app
+where it was (the waking press is ignored until released). Animations (2026-12-08): `examples/wave.gif` (16 levels, smooth to the eye) and
 `examples/bounce.gif` (1 bit) played live, standalone. `make flash` prints its 4 steps, each emulator
 gate and the flash progress. Note: `GIF=` always reconverts (a file-date rule once kept the old
 animation); `anim.h` names its source GIF on line 1.

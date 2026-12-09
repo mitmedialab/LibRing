@@ -1911,6 +1911,7 @@ void trampoline_hx_tick_gate(void) {
  * App RAM: 256 B at 0x20007EC0 (above the patch state; still power-up noise on the live ring =
  * never written by the stock code). */
 #if PATCH_STAGE >= 4
+#define LR_API static __attribute__((unused))
 #include "../app/libring.h"
 #define STOCK_DISPLAY        ((fn_void_t)0x1001A661u)
 #define STOCK_LED_IDLE       ((fn_void_t)0x1001A259u)
@@ -1927,6 +1928,13 @@ typedef void (*fn_delay_t)(uint32_t n);
 #define APP_IDLE_CAP         3u
 #define APP_IDLE_CLOSE       0x7000u     /* far past any stock timeout */
 #define APP_LONG_FRAMES      40u         /* ~1.5 s at ~27 frames/s */
+#define APP_PRESS_WAIT       255u        /* press: ignore the button until released */
+#define APP_PAUSE_FRAMES     810u        /* ~30 s without touch or tilt: pause (screen off, accel slow) */
+#define APP_MOVE             650         /* accel change counted as activity: |dx|+|dy|+|dz| raw (~0.08 g) */
+#define TAP_MIN              2u          /* triple tap, in display calls (~133/s): press 15..400 ms, */
+#define TAP_MAX              53u         /* 3 presses within ~1.5 s, screen on, app off */
+#define TAP_WINDOW           200u
+#define TAP_WAKE_IDLE        3u          /* idle count (s) last seen before a wake */
 #define RAM_SCREEN_ON        ((volatile uint8_t *)0x200022E2u)  /* set by 0x10010D98 */
 typedef void (*fn_press_t)(uint32_t kind);
 #define STOCK_PRESS_EVENT    ((fn_press_t)0x1001D9A1u)  /* 0 short, 1 long (touch poll 0x10019768) */
@@ -1949,8 +1957,11 @@ typedef struct {
     int16_t  acc[3];         /* +104 latest accelerometer sample (raw), while the app is on */
     uint8_t  acc_n;          /* +110 samples received (wraps) */
     uint8_t  pad2;
-    uint8_t  vars[LR_VARS_SIZE];  /* +112 (140) */
-    uint32_t end;            /* +252 */
+    uint8_t  vars[LR_VARS_SIZE];  /* +112 (136) */
+    union {                  /* +248 (8) */
+        struct { int16_t ref[3]; uint16_t idle; } on;   /* app on: accel at the last activity, frames since */
+        struct { uint8_t taps, win, len, last, idle; } off;   /* app off: triple-tap detector (display calls) */
+    } u;
 } app_state_t;
 _Static_assert(sizeof(app_state_t) == 256u, "app state is 256 bytes");
 _Static_assert(offsetof(app_state_t, closing) == APP_OFF_CLOSING && offsetof(app_state_t, acc) == APP_OFF_ACC
@@ -2019,6 +2030,7 @@ static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen o
     app_state_t *a = app_state();
     if (on == 2u) {
         a->magic = 0u;
+        a->u.off.taps = a->u.off.win = a->u.off.len = a->u.off.last = a->u.off.idle = 0u;
         return;
     }
     if (!on) {
@@ -2069,14 +2081,43 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
     }
     if (c == 0u) {
         a->frame++;
-        if (lr_button()) {
+        int btn = lr_button();
+        if (a->press == APP_PRESS_WAIT) {       /* resumed by a long press: wait for its release */
+            if (!btn)
+                a->press = 0u;
+        } else if (btn) {
             if (++a->press >= APP_LONG_FRAMES) {
                 a->magic = 0u;                  /* long press: stock UI back at once */
+                a->u.off.taps = a->u.off.win = 0u;
+                a->u.off.len = 255u;            /* still pressed: too long to be a tap at the release */
+                a->u.off.last = 1u;
+                a->u.off.idle = 0u;
                 STOCK_LED_IDLE();
                 return;
             }
         } else {
             a->press = 0u;
+        }
+        int x, y, z, moved = 0;                 /* activity: touch or tilt; none for ~30 s = pause */
+        if (lr_accel(&x, &y, &z)) {
+            int d = (x - a->u.on.ref[0] < 0 ? a->u.on.ref[0] - x : x - a->u.on.ref[0])
+                  + (y - a->u.on.ref[1] < 0 ? a->u.on.ref[1] - y : y - a->u.on.ref[1])
+                  + (z - a->u.on.ref[2] < 0 ? a->u.on.ref[2] - z : z - a->u.on.ref[2]);
+            if (d > APP_MOVE) {
+                moved = 1;
+                a->u.on.ref[0] = (int16_t)x;
+                a->u.on.ref[1] = (int16_t)y;
+                a->u.on.ref[2] = (int16_t)z;
+            }
+        }
+        if (btn || moved) {
+            a->u.on.idle = 0u;
+        } else if (++a->u.on.idle >= APP_PAUSE_FRAMES) {
+            a->u.on.idle = 0u;
+            a->closing = 2u;                    /* paused: blank, the stock timeout turns the screen off */
+            *RAM_UI_IDLE = APP_IDLE_CLOSE;
+            STOCK_LED_IDLE();
+            return;
         }
         app_loop();
     }
@@ -2093,6 +2134,39 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
     a->cell = (uint8_t)(c + 1u >= 5u ? 0u : c + 1u);
 }
 
+/* App off, screen on: 3 short taps within ~1.5 s turn the app on again (the stock UI also sees
+ * them as page changes; the app takes the screen right after). Counted in display calls. */
+SEC46_NOINLINE static void tap_detect(app_state_t *a) {   /* runs while the app is off: always-on part */
+    uint8_t b = (uint8_t)(patch_touch_read(BTN_GPIO) != 0u);   /* not lr_button: app code may sit in sector 47 */
+    uint16_t idle = *RAM_UI_IDLE;           /* stock: seconds since the last touch, screen off at ~5 */
+    uint8_t was = a->u.off.idle;
+    a->u.off.idle = (uint8_t)(idle > 255u ? 255u : idle);
+    if (was >= TAP_WAKE_IDLE && idle < was) {   /* a wake: the display didn't run during a short waking tap */
+        if (!b) {
+            a->u.off.taps = 1u;
+            a->u.off.win = a->u.off.len = a->u.off.last = 0u;
+            return;
+        }
+    }
+    if (a->u.off.taps && ++a->u.off.win > TAP_WINDOW)
+        a->u.off.taps = a->u.off.win = 0u;
+    if (b) {
+        if (a->u.off.len < 255u)
+            a->u.off.len++;
+    } else if (a->u.off.last) {             /* release */
+        if (a->u.off.len >= TAP_MIN && a->u.off.len <= TAP_MAX) {
+            if (++a->u.off.taps >= 3u) {
+                app_set(1u);
+                return;
+            }
+        } else {
+            a->u.off.taps = a->u.off.win = 0u;
+        }
+        a->u.off.len = 0u;
+    }
+    a->u.off.last = b;
+}
+
 SEC46_USED
 void patch_display(void) {
     app_state_t *a = app_state();
@@ -2101,10 +2175,19 @@ void patch_display(void) {
             STOCK_LED_IDLE();               /* blank until the stock timeout stops the display */
             return;
         }
-        a->magic = 0u;                      /* screen on again (count reset): stock UI */
+        if (a->closing == 2u) {             /* paused, screen on again (long press): the app resumes */
+            a->closing = 0u;
+            a->press = APP_PRESS_WAIT;      /* the waking press may still be held */
+            a->u.on.idle = 0u;
+        } else {
+            a->magic = 0u;                  /* off, screen on again (count reset): stock UI */
+            a->u.off.taps = a->u.off.win = a->u.off.len = a->u.off.last = 0u;
+        }
     }
     if (a->magic != APP_MAGIC) {
-        STOCK_DISPLAY();
+        tap_detect(a);
+        if (a->magic != APP_MAGIC)
+            STOCK_DISPLAY();
         return;
     }
     app_scan(a);

@@ -874,6 +874,83 @@ def gate_display(img: bytes) -> dict:
     sim["btn"] = 0
     check(n["stock"] == k, "short presses gave the screen back")
 
+    # power: ~30 s without touch or tilt = pause (blank, stock timeout, accel slow); the next
+    # screen-on resumes the app (not the stock UI), ignoring the waking press until it is released
+    A = B.APP_ADDR
+    u8 = lambda off: e.u8(A + off)
+    idle_of = lambda: struct.unpack("<H", e.rd(A + 254, 2))[0]
+    def frames(nf: int, label: str, allowed=((IDLE, IDLE + 2),)) -> None:
+        for _ in range(5 * nf):
+            e.site(B.H_DISPLAY, allowed=list(allowed), label=label)
+    e.wr(A + 104, struct.pack("<hhhB", 100, 200, 8000, 1))
+    frames(2, "display (idle start)")
+    e.wr(A + 254, struct.pack("<H", 800))
+    e.wr(A + 104, struct.pack("<hhhB", 100, 200 + 2000, 8000, 2))      # a tilt: activity
+    frames(1, "display (tilt)")
+    check(idle_of() < 3 and u8(10) == 0, f"tilt did not reset the idle count ({idle_of()})")
+    e.wr(A + 254, struct.pack("<H", 805))
+    k = n["stock"]
+    frames(8, "display (pausing)")
+    check(u8(10) == 2 and struct.unpack("<H", e.rd(IDLE, 2))[0] == 0x7000 and n["stock"] == k,
+          f"no pause after ~30 s idle: closing {u8(10)} idle count {struct.unpack('<H', e.rd(IDLE, 2))[0]:#x}")
+    del sim["timer_start"][:]
+    e.site(B.H_ACC_TICK, label="acc tick (paused)")
+    check(sim["timer_start"] and sim["timer_start"][-1][1] == 16384, f"paused: accel not slow {sim['timer_start']}")
+    del ops[:]
+    frames(2, "display (paused, blank)", allowed=())
+    check(not ops and n["stock"] == k, "paused: not blank")
+    e.mu.mem_write(IDLE, struct.pack("<H", 0))       # long press woke the screen
+    sim["btn"] = 1
+    frames(60, "display (resumed, press held)")
+    check(n["stock"] == k and u8(10) == 0 and e.rd(A, 4) == struct.pack("<I", 0x41505031),
+          f"no resume after the screen-on (stock calls {n['stock'] - k}, closing {u8(10)})")
+    check(u8(12) == 255, f"resumed: the waking press was counted ({u8(12)})")
+    sim["btn"] = 0
+    frames(2, "display (released)")
+    check(u8(12) == 0, "press not re-armed after the release")
+    # triple tap while the app is off (stock UI on screen): the app comes back
+    sim["btn"] = 1
+    frames(45, "display (long press out)")
+    sim["btn"] = 0
+    check(e.rd(A, 4) != struct.pack("<I", 0x41505031), "long press after resume did not exit")
+    def taps(pattern: list, label: str) -> None:       # (level, display calls)
+        for lvl, calls in pattern:
+            sim["btn"] = lvl
+            for _ in range(calls):
+                e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label=label)
+        sim["btn"] = 0
+    is_on = lambda: e.rd(A, 4) == struct.pack("<I", 0x41505031)
+    taps([(0, 20), (1, 8), (0, 15), (1, 8), (0, 250)], "display (2 taps)")
+    check(not is_on(), "2 taps turned the app on")
+    taps([(1, 8), (0, 120), (1, 8), (0, 120), (1, 8), (0, 20)], "display (slow taps)")
+    check(not is_on(), "3 slow taps (> 1.5 s) turned the app on")
+    taps([(0, 250), (1, 8), (0, 15), (1, 90), (0, 15), (1, 8), (0, 20)], "display (tap, hold, tap)")
+    check(not is_on(), "a long hold counted as a tap")
+    taps([(0, 250), (1, 8), (0, 15), (1, 8), (0, 15), (1, 8), (0, 3)], "display (3 taps)")
+    check(is_on() and u8(10) == 0, "triple tap did not turn the app on")
+    # from screen off: the waking tap ends before the display runs; it counts as the first tap
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x00\x00")
+    e.mu.mem_write(IDLE, struct.pack("<H", 0))
+    frames(2, "display (stock)")
+    e.mu.mem_write(IDLE, struct.pack("<H", 5))      # screen timed out (last display call saw 5)
+    frames(1, "display (timeout)")
+    e.mu.mem_write(IDLE, struct.pack("<H", 0))      # woken by a short tap, already released
+    taps([(0, 5), (1, 8), (0, 15), (1, 8), (0, 3)], "display (wake + 2 taps)")
+    check(is_on(), "wake tap + 2 taps did not turn the app on")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x00\x00")
+    e.mu.mem_write(IDLE, struct.pack("<H", 0))
+    frames(2, "display (stock)")
+    e.mu.mem_write(IDLE, struct.pack("<H", 5))
+    frames(1, "display (timeout)")
+    e.mu.mem_write(IDLE, struct.pack("<H", 0))
+    taps([(1, 90), (0, 15), (1, 8), (0, 15), (1, 8), (0, 3)], "display (wake by long press + 2 taps)")
+    check(not is_on(), "a long waking press counted as a tap")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
+    frames(2, "display (app on after taps)")
+    del sim["timer_start"][:]
+    e.site(B.H_ACC_TICK, label="acc tick (after triple tap)")
+    check(sim["timer_start"] and sim["timer_start"][-1][1] == 655, f"app on by taps: accel not fast {sim['timer_start']}")
+
     # app off (A2 00 or disconnect) = screen off the stock way: blank, idle count far past the
     # timeout; the next screen-on (count reset to 0) gives the stock UI back
     def off_cycle(how: str) -> None:
