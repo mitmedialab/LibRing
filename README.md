@@ -29,6 +29,8 @@ With this firmware, the ring streams its sensors over Bluetooth Low Energy (BLE)
 
 Open the **[Firmware Updater](https://mitmedialab.github.io/LibRing/flasher/)** in Chrome or Edge (computer or Android; Bluefy on iPhone), press **+ Add rings**, pick the rings, then **Update all**. It uses the latest release (older ones or your own `.bin` can be chosen too), updates the rings one at a time, and picks the right binary for stock rings by itself.
 
+**SR16 rings** already running LibRing (`LibRing_SR16_XXX`) are updated the same way (PixArt OTA, ~2.5 min, image `LibRing_xxxxxxx_SR16.bin`). On Chrome for Linux, update an SR16 right after loading the page: only the page's first connection to a ring gets the replies the update needs. A stock SR16 needs the first install from a computer (`SR16/`, `SY01/tools/sy01_ota.py`).
+
 ## Install the firmware (from a phone, with the SUOTA app)
 
 1. On an Android phone, download the latest binary from the [releases page](https://github.com/mitmedialab/LibRing/releases/latest):

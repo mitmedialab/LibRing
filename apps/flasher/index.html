@@ -143,7 +143,7 @@
       <li><b>Stock rings</b> (never updated) only take the image of their model: the page tries the 2026 rings' image (0x4C), then the older one (0x17).</li>
       <li>After an update, a ring keeps its address. Its name is <code>LibRing_SR08_XXX</code> (XXX: the end of its address): rings named <code>LibRing_XX</code> (older firmware) get the longer name, with the same last 2 digits.
         A ring that had a <b>factory address</b> (stock rings, a few old ones) gets a new address and name: add it again.
-        SY01 and SR16 rings (<code>LibRing_SY01_XXX</code>, <code>LibRing_SR16_XXX</code>) are not updated here.</li>
+        SR16 rings (<code>LibRing_SR16_XXX</code>) are updated too (PixArt OTA, about 3 min): on Chrome for Linux, update them right after loading the page. SY01 rings are not updated here.</li>
       <li><b>Battery and signal</b>: read over a short connection when a ring is added (<b>Refresh info</b> reads them again).
         The <b>firmware version</b> shows before an update only in browsers that pass the rings' advertisements to the page (not Android Chrome, not Chrome on Linux).
         The <b>address</b> is hidden by every browser: only its end (in the ring's name) is shown; <code>make scan</code> shows it all.</li>
@@ -248,6 +248,31 @@ function parseImage(buffer, fileName) {
   };
 }
 
+// PixArt rings (SR16): a plain app image linked at 0x10000000 (patched stock firmware, SR16/patch).
+// The model comes from the file name (…_SR16…); the image must carry our ring name.
+const PIXART = {
+  SR16: { maxSize: 0x30000, ver: '2.5.5', name: 'LibRing_SR16' },
+};
+function pixartFamily(fileName) { return (/(?:^|[_\-\s])(SR16)(?=[_.\-\s]|$)/i.exec(fileName) || [])[1]?.toUpperCase() || null; }
+function parsePixart(buffer, fileName) {
+  const b = new Uint8Array(buffer), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const family = pixartFamily(fileName), spec = PIXART[family];
+  if (!spec) throw new Error(`${fileName}: not a LibRing OTA image (an SR16 image needs SR16 in its name)`);
+  const sp = dv.getUint32(0, true), reset = dv.getUint32(4, true);
+  if (b.length < 1024 || !(sp > 0x20000000 && sp <= 0x20010000) || !(reset & 1) || reset < 0x10000000 || reset >= 0x10000000 + b.length)
+    throw new Error(`${fileName}: not a PixArt ring image`);
+  if (b.length > spec.maxSize) throw new Error(`${fileName}: too big (${b.length} B > ${spec.maxSize} B)`);
+  const tag = new TextEncoder().encode(spec.name);
+  const hasName = b.some((_, i) => tag.every((c, k) => b[i + k] === c));
+  if (!hasName) throw new Error(`${fileName}: not a LibRing ${family} image (no ${spec.name} name inside)`);
+  return { bytes: b, fileName, family, pixart: true,
+    commit: (fileName.match(/(?:^|[_\-\s])([0-9a-f]{7})(?=[_.\s]|$)/) || [])[1] || null };
+}
+function parseAny(buffer, fileName) {
+  return pixartFamily(fileName) ? parsePixart(buffer, fileName) : parseImage(buffer, fileName);
+}
+const imageLabel = (img) => img.pixart ? img.family : `0x${hex2(img.pid)}`;
+
 const fw = { label: null, commit: null, images: [], latest: true };
 let releases = [];
 
@@ -299,7 +324,7 @@ async function selectRelease(tag) {
     const images = await Promise.all(rel.assets.map(async (a) => {
       const r = await fetch(`firmware/${encodeURIComponent(rel.tag)}/${encodeURIComponent(a.name)}`);
       if (!r.ok) throw new Error(`${a.name}: HTTP ${r.status}`);
-      return parseImage(await r.arrayBuffer(), a.name);
+      return parseAny(await r.arrayBuffer(), a.name);
     }));
     const commit = (rel.name || '').match(/\b([0-9a-f]{7})\b/)?.[1] || images[0]?.commit || null;
     setFirmware({ label: rel.name || rel.tag, commit, images, latest: rel === releases[0],
@@ -326,9 +351,12 @@ function setFirmware(f) {
   for (const img of [...fw.images].sort((a, b) => (b.pid === PREFERRED_PID) - (a.pid === PREFERRED_PID))) {
     const d = document.createElement('div');
     d.className = 'image';
-    d.innerHTML = `<span class="pill ok">✓ checked</span> <b>0x${hex2(img.pid)}</b> ${esc(PRODUCTS[img.pid] || 'unknown model')}
+    d.innerHTML = img.pixart
+      ? `<span class="pill ok">✓ checked</span> <b>${esc(img.family)}</b> ${esc(img.family)} rings
+      <span class="muted">· ${(img.bytes.length / 1024).toFixed(1)} KB</span>`
+      : `<span class="pill ok">✓ checked</span> <b>0x${hex2(img.pid)}</b> ${esc(PRODUCTS[img.pid] || 'unknown model')}
       <span class="muted">· ${(img.bytes.length / 1024).toFixed(1)} KB</span>`;
-    d.title = `${img.fileName}\nbuilt ${img.built.toLocaleString()}`;
+    d.title = img.pixart ? img.fileName : `${img.fileName}\nbuilt ${img.built.toLocaleString()}`;
     imgs.append(d);
   }
   const notes = $('notes');
@@ -341,7 +369,7 @@ function setFirmware(f) {
   } else {
     $('fwBanner').innerHTML = '';
   }
-  log(`firmware: ${fw.label} (${fw.images.map((i) => `0x${hex2(i.pid)}`).join(', ')})`);
+  log(`firmware: ${fw.label} (${fw.images.map(imageLabel).join(', ')})`);
   renderAll();
 }
 
@@ -350,9 +378,9 @@ $('openFile').onclick = () => $('file').click();
 $('file').onchange = (e) => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; };
 async function openFile(file) {
   try {
-    const img = parseImage(await file.arrayBuffer(), file.name);
+    const img = parseAny(await file.arrayBuffer(), file.name);
     setFirmware({ label: file.name, commit: img.commit, images: [img], latest: false, file: true,
-      date: img.built.toISOString() });
+      date: img.built?.toISOString() });
   } catch (e) {
     $('fwBanner').innerHTML = `<div class="banner warn">${esc(e.message)}</div>`;
   }
@@ -370,7 +398,8 @@ addEventListener('drop', (e) => {
 
 // Image for a ring: our firmware takes any of them; a stock ring only its model's
 function imagesFor(ring) {
-  const imgs = [...fw.images].sort((a, b) => (b.pid === PREFERRED_PID) - (a.pid === PREFERRED_PID));
+  if (ring.family) return fw.images.filter((img) => img.family === ring.family);
+  const imgs = fw.images.filter((img) => !img.pixart).sort((a, b) => (b.pid === PREFERRED_PID) - (a.pid === PREFERRED_PID));
   if (ring.kind === 'stock') return imgs; // tried in order: the ring refuses the wrong model at once
   return imgs.slice(0, 1);
 }
@@ -380,9 +409,9 @@ function imagesFor(ring) {
 const rings = new Map(); // device.id -> ring
 let busy = false, stopRequested = false;
 
-// SY01 and SR16 rings (LibRing_SY01_XXX, LibRing_SR16_XXX): another chip, PixArt OTA instead of SUOTA
-// (see SY01/, SR16/)
-const isSY01 = (name) => /^LibRing_(SY01|SR16)_/i.test(name || '');
+// PixArt rings (LibRing_SR16_XXX, LibRing_SY01_XXX): another chip, PixArt OTA instead of SUOTA
+// (see SY01/, SR16/). Only the SR16 has release images.
+const pixartRing = (name) => (/^LibRing_(SR16|SY01)_/i.exec(name || '') || [])[1]?.toUpperCase() || null;
 
 function ringKindFromName(name) {
   if (!name) return null;
@@ -394,7 +423,7 @@ function addRing(device, addedHere) {
   let ring = rings.get(device.id);
   if (!ring) {
     ring = { device, id: device.id, name: device.name || 'unnamed ring', kind: ringKindFromName(device.name),
-      selected: true, state: 'idle', progress: 0, status: '', adv: {}, addedHere };
+      family: pixartRing(device.name), selected: true, state: 'idle', progress: 0, status: '', adv: {}, addedHere };
     rings.set(device.id, ring);
     ring.el = buildRow(ring);
     const list = $('rings');
@@ -533,6 +562,11 @@ async function refreshInfo(list = [...rings.values()], ms = 4000) {
     for (const r of list) { // then connected, one at a time
       if (busy || !rings.has(r.id)) break;
       if (r.adv.at && Date.now() - r.adv.at < 5000 && r.adv.battery && r.adv.rssi != null) continue; // just heard
+      if (r.family) { // PixArt: its update needs notifications, which Chrome on Linux only gives the page's
+        // first connection to a ring: no info connection before the update
+        if (!r.status) setStatus(r, '<span class="muted">battery read after the update</span>');
+        continue;
+      }
       await readInfo(r);
     }
     $('refresh').textContent = 'Refresh info';
@@ -595,7 +629,7 @@ $('add').onclick = async () => {
     try {
       device = await bt.requestDevice({
         filters: [{ services: [SUOTA_SERVICE] }, { namePrefix: 'LibRing' }, { namePrefix: 'SR08' }],
-        optionalServices: [SUOTA_SERVICE, LIBRING_SERVICE],
+        optionalServices: [SUOTA_SERVICE, LIBRING_SERVICE, PIXART_SERVICE],
         optionalManufacturerData: [VERSION_COMPANY_ID],
         ...(exclude.length ? { exclusionFilters: exclude } : {}),
       });
@@ -604,7 +638,6 @@ $('add').onclick = async () => {
       else if (e.name !== 'NotFoundError') log(`Add rings: ${e.message}`); // NotFoundError: cancelled
       break;
     }
-    if (isSY01(device.name)) { log(`${device.name}: SY01/SR16 rings are not updated here (another OTA protocol)`); continue; }
     added.push(addRing(device, true));
     $('add').textContent = '+ Add another ring';
   }
@@ -805,6 +838,139 @@ async function suotaUpload(ring, image, opts, progress) {
   }
 }
 
+// ---- PixArt OTA (SR16) ---------------------------------------------------------------
+// Everything on service FF00, characteristic FF01 (protocol: SY01/NOTES.md, SY01/tools/sy01_ota.py):
+// 27 INIT(size) -> read FF01 1 s later: 0E 10 27 00 01 objs sum objsize:u32 chunk:u16 prn:u16 01
+// per 4 KB object: 25 CREATE(offset, objsize) -> notify 25 (the erase runs after it: wait)
+//   then up to PRN chunks -> notify 17 sum16 (running byte sum), ...
+// 18 UPGRADE(size, sum16, version[10]) -> notify 18, read FF01 = 0E 02 18 00 -> 22 00 reset.
+// The ring hangs for good if more than PRN chunks are in flight, so every batch waits for its 17.
+// Nothing changes on the ring before 18: any failure before it leaves the old firmware running.
+const PIXART_SERVICE = '0000ff00-0000-1000-8000-00805f9b34fb';
+const PIXART_CHAR = '0000ff01-0000-1000-8000-00805f9b34fb';
+class NoNotifyError extends Error {}
+async function pixartUpload(ring, image, progress) {
+  const device = ring.device, fwb = image.bytes, spec = PIXART[image.family];
+  const server = await gattConnect(device);
+  let gone = false, wake = null;
+  const queue = [];
+  const onDisconnect = () => { gone = true; wake?.(); };
+  const onNotify = (e) => { queue.push(new Uint8Array(e.target.value.buffer.slice(0))); wake?.(); };
+  device.addEventListener('gattserverdisconnected', onDisconnect);
+  let ch;
+  try {
+    ch = await (await server.getPrimaryService(PIXART_SERVICE)).getCharacteristic(PIXART_CHAR);
+    ch.addEventListener('characteristicvaluechanged', onNotify);
+    await ch.startNotifications();
+    await sleep(1000); // the ring's MTU exchange
+    const write = (b) => { if (gone) throw new Error('disconnected'); return ch.writeValueWithResponse(b); };
+    const read = async () => new Uint8Array((await ch.readValue()).buffer);
+    const notify = async (op, ms = 15000) => {
+      const end = performance.now() + ms;
+      for (;;) {
+        const i = queue.findIndex((r) => r[0] === op);
+        if (i >= 0) return queue.splice(i, 1)[0];
+        if (gone) throw new Error('disconnected');
+        const left = end - performance.now();
+        if (left <= 0) return null;
+        await new Promise((r) => { wake = r; setTimeout(r, Math.min(left, 500)); });
+        wake = null;
+      }
+    };
+    const cat = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+
+    progress(0, 'starting…');
+    await write(cat([0x27], u32(fwb.length)));
+    await sleep(1000);
+    const r = await read();
+    const dv = new DataView(r.buffer);
+    if (r.length < 18 || r[0] !== 0x0E || r[2] !== 0x27 || r[3] !== 0)
+      throw new SuotaError(`unexpected start reply ${[...r].map(hex2).join('')}`);
+    const done = dv.getUint16(5, true), saved = dv.getUint16(7, true), objSize = dv.getUint32(9, true);
+    const chunk = dv.getUint16(13, true), prn = dv.getUint16(15, true);
+    if (!(chunk > 0 && chunk <= 244 && prn > 0 && objSize === 0x1000 && done === 0 && saved === 0 && r[4] === 1 && r[17] === 1)) {
+      await write(new Uint8Array([0x28])).catch(() => {});
+      throw new SuotaError(`unexpected start parameters ${[...r].map(hex2).join('')} (nothing written)`);
+    }
+    log(`${ring.name}: PixArt OTA, ${fwb.length} B, chunk ${chunk} B, ${prn} per ack`);
+    let off = 0, sum = 0;
+    const t0 = performance.now();
+    while (off < fwb.length) {
+      if (stopRequested && off === 0) throw new SuotaError('stopped');
+      await write(cat([0x25], u32(off), u32(objSize)));
+      if (!(await notify(0x25, off === 0 ? 4000 : 15000))) {
+        await write(new Uint8Array([0x28])).catch(() => {});
+        if (off === 0) throw new NoNotifyError('no reply from the ring (Chrome on Linux: only the first connection after a page load gets them)');
+        throw new Error(`no reply at ${off} B`);
+      }
+      await sleep(300); // the sector erase runs after the reply
+      const objEnd = Math.min(off + objSize, fwb.length);
+      while (off < objEnd) {
+        for (let k = 0; k < prn && off < objEnd; k++) {
+          const part = fwb.subarray(off, Math.min(off + chunk, objEnd));
+          await write(part);
+          for (const v of part) sum = (sum + v) & 0xFFFF;
+          off += part.length;
+        }
+        const a = await notify(0x17);
+        if (!a) throw new Error(`no checksum reply at ${off} B (old firmware still active)`);
+        const got = a[1] | a[2] << 8;
+        if (got !== sum) throw new SuotaError(`checksum mismatch at ${off} B (old firmware still active)`);
+      }
+      const s = (performance.now() - t0) / 1000;
+      progress(off / fwb.length * 0.97, `writing ${Math.round(100 * off / fwb.length)} % · ${Math.round(s)} s`);
+    }
+    const ver = new Uint8Array(10);
+    ver.set(new TextEncoder().encode(spec.ver).subarray(0, 5));
+    await write(cat([0x18], u32(fwb.length), u16(sum), ver));
+    await notify(0x18, 30000);
+    await sleep(300);
+    const st = await read();
+    if (!(st[0] === 0x0E && st[1] === 2 && st[2] === 0x18 && st[3] === 0))
+      throw new SuotaError(`the ring refused the image ${[...st].map(hex2).join('')} (old firmware still active)`);
+    progress(1, 'restarting…');
+    try { await ch.writeValueWithoutResponse(new Uint8Array([0x22, 0x00])); } catch (e) { /* resets at once */ }
+    await sleep(1000);
+    return 'ok';
+  } finally {
+    ch?.removeEventListener('characteristicvaluechanged', onNotify);
+    device.removeEventListener('gattserverdisconnected', onDisconnect);
+    try { device.gatt.disconnect(); } catch (e) { /* gone */ }
+  }
+}
+
+async function pixartFlashOne(ring) {
+  const image = imagesFor(ring)[0];
+  if (!image) { setStatus(ring, `<span class="pill warn">failed</span> no ${esc(ring.family)} image in this firmware`, 'failed'); return false; }
+  setStatus(ring, 'connecting…', 'flashing');
+  ring.progress = 0;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      if (attempt > 1) setStatus(ring, `connecting… (attempt ${attempt})`);
+      await pixartUpload(ring, image, (f, text) => { ring.progress = f; setStatus(ring, text); });
+      setStatus(ring, 'rebooting, checking…');
+      const v = await verify(ring);
+      setStatus(ring, v.ok ? '<span class="pill ok">✓ updated</span> and running' :
+        '<span class="pill ok">✓ updated</span> <span class="muted">(not seen after the reboot yet: give it a few seconds)</span>', 'done');
+      log(`${ring.name}: updated${v.ok ? ', reconnected after the reboot' : ''}`);
+      return true;
+    } catch (e) {
+      log(`${ring.name}: ${e.message}`);
+      if (e instanceof NoNotifyError) {
+        setStatus(ring, '<span class="pill warn">not started</span> Reload the page, then press <b>Update</b> (nothing was written).', 'failed');
+        return false;
+      }
+      if (e instanceof SuotaError || attempt === 3) {
+        setStatus(ring, `<span class="pill warn">failed</span> ${esc(e.message)}`, 'failed');
+        return false;
+      }
+      setStatus(ring, `connection problem, retrying… <span class="muted">(${esc(e.message)})</span>`);
+      await sleep(3000);
+    }
+  }
+  return false;
+}
+
 // After the update: the ring reboots (~2 s), then must answer with LibRing firmware
 async function verify(ring) {
   await sleep(4000);
@@ -824,6 +990,7 @@ async function verify(ring) {
 }
 
 async function flashOne(ring) {
+  if (ring.family) return pixartFlashOne(ring);
   const tried = new Set();
   let small = false;
   setStatus(ring, 'connecting…', 'flashing');
@@ -922,7 +1089,7 @@ loadReleases();
 // The rings this site was allowed to use before (here or in the other LibRing apps)
 (async () => {
   if (!bt?.getDevices) return;
-  const devices = (await bt.getDevices()).filter((d) => !isSY01(d.name));
+  const devices = await bt.getDevices();
   for (const d of devices) addRing(d, false);
   if (devices.length) {
     log(`rings allowed before: ${devices.map((d) => d.name).join(', ')}`);
