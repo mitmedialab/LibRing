@@ -30,8 +30,10 @@ data only, no 128-bit UUID. 29 B broke the button (fixed 2026-12-08, user-tested
 | Stage | Adds | Status |
 |---|---|---|
 | 1 | LibRing service, name, battery, diagnostics | live OK |
-| 2 | 50 Hz accelerometer (20 ms timer), touch button notify, stock slow-interval gate | live OK, on the ring |
-| 3 | PPG (HX3918) | gates PASS, 44 B below 0x2F000, not flashed |
+| 2 | 50 Hz accelerometer (20 ms timer), touch button notify, stock slow-interval gate; camera-test helpers: simulated touch `A1`, RAM peek `A0 02..17`, charger test mode | live OK, on the ring (232 B below 0x2F000) |
+| 3 | PPG (HX3918) | was 44 B below 0x2F000; with the camera-test helpers **196 B over**: needs slimming |
+
+Camera tests: `../tools/README_ringcam.md`.
 
 Debug variants (output name gets a suffix): `--skip-hook adv` (stock advertising),
 `--adv-passthru` (stock data, counted), `--no-ram-name` (RAM name left alone).

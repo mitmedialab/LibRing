@@ -75,6 +75,8 @@ S_GET_MTU, S_NOTIFY, S_ACC_MODE = 0x1001B35C, 0x1001416C, 0x10003498
 S_T_CREATE, S_T_START, S_T_STOP = 0x10011250, 0x100112E0, 0x1001137C
 S_HX_W, S_HX_R, S_HX_INIT, S_HX_MODE, S_DELAY, S_CONN = 0x100037A4, 0x10003756, 0x1001681A, 0x100184B8, 0x1001E274, 0x1001EA1C
 S_GPIO_READ = 0x100164D8      # (pin) -> 0/1; touch button = GPIO 10
+S_TOUCH_IRQ = 0x1002AFF4      # GPIO 10 callback (stubbed: counted)
+S_CHARGER = 0x1001F6DC        # charger detector (stubbed: sim["charger"])
 LIB = 0x48                   # first LibRing handle (0x0BC0 kept at 0x42-0x47)
 STATE = B.STATE_ADDR
 MAGIC = 0x59583342
@@ -93,7 +95,7 @@ ST = {"opt_owned": 4, "ppg_want": 5, "ppg_active": 6, "ppg_mode": 7, "ppg_poll_d
       "ppg_timer_running": 0x0D, "ppg_tx_len": 0x0F, "acc_want": 0x13, "acc_streaming": 0x14,
       "acc_hw_fast": 0x15, "acc_count": 0x18, "cmd_count": 0x1C, "cleanup_req": 0x1E,
       "adv_built": 0x1F, "ble_mac": 0x20, "last_w": 0x26, "ppg_sent": 0x28, "acc_sent": 0x2A,
-      "timer_node": 0x2C, "conn_fast": 0x5A, "conn_press": 0x5B, "acc_drops": 0x19, "diag_op": 0x5C,
+      "timer_node": 0x2C, "sim_touch": 0x47, "conn_fast": 0x5A, "conn_press": 0x5B, "acc_drops": 0x19, "diag_op": 0x5C,
       "fe_count": 0x5F}
 
 ADDR7 = bytes([0x00, 0xA2, 0xB7, 0x00, 0x00, 0x00, 0x38])   # 38:00:00:00:B7:A2 (the SR16)
@@ -230,7 +232,7 @@ def make_sim(img: bytes, connected: bool = True) -> tuple[Emu, dict]:
     e = Emu(img)
     sim: dict[str, Any] = {"mtu": 185, "hx": {0x00: 0x27}, "fifo": bytearray(), "hx_w": [], "hx_r": [],
                            "notify": [], "notify_busy": 0, "read_rsp": [], "adv": [], "acc_mode": [],
-                           "timer_create": [], "timer_start": [], "timer_stop": [], "hx_init": 0, "btn": 0,
+                           "timer_create": [], "timer_start": [], "timer_stop": [], "hx_init": 0, "btn": 0, "touch_irq": 0, "charger": 0,
                            "stock_read": 0, "stock_write": 0, "stock_tick": 0, "acc_tick": 0,
                            "ota_rx": [], "in_timer_cb": False, "i2c_in_cb": 0, "start_fail": 0,
                            "conn_param": []}
@@ -328,6 +330,8 @@ def make_sim(img: bytes, connected: bool = True) -> tuple[Emu, dict]:
         F_OTA_FF03: ret_only,
         S_CONN: lambda e_: sim["conn_param"].append(struct.unpack("<4H", e_.rd(e_.arg(0), 8))),
         S_GPIO_READ: lambda e_: sim["btn"] if e_.arg(0) == 10 else 0,
+        S_TOUCH_IRQ: count("touch_irq"),
+        S_CHARGER: lambda e_: sim["charger"],
     })
     # live values
     e.wr(BLE_CONN, bytes([1 if connected else 0]))
@@ -645,6 +649,26 @@ def gate_hooks_abi(img: bytes) -> dict:
                     check(got == ([] if streaming else [slow]), f"conn gate {off:#x} streaming {streaming}: {got}")
                     n += 1
             e.wr(STATE + ST["acc_streaming"], b"\x00")
+        if B.H_TOUCH_A in B.hooks_for(STAGE):
+            for simv, pin, want in ((0x00, 1, 1), (0x80, 1, 0), (0x81, 0, 1), (0x81, 0, 1)):
+                e.wr(STATE + ST["sim_touch"], bytes([simv]))
+                sim["btn"] = pin
+                for off in (B.H_TOUCH_A, B.H_TOUCH_B):
+                    r0 = e.site(off, regs={UC_ARM_REG_R0: 10}, primask=pm, allowed=gen, label=f"touch {off:#x}")
+                    check(r0 == want, f"touch read {off:#x} sim {simv:#x} pin {pin}: {r0}")
+                    n += 1
+            e.wr(STATE + ST["sim_touch"], b"\x00")
+            sim["btn"] = 0
+        if B.H_CHARGER[0] in B.hooks_for(STAGE):
+            for simv, plugged, want in ((0x00, 2, 2), (0x80, 2, 0), (0x81, 1, 0), (0x00, 1, 1)):
+                e.wr(STATE + ST["sim_touch"], bytes([simv]))
+                sim["charger"] = plugged
+                for off in B.H_CHARGER:
+                    r0 = e.site(off, primask=pm, allowed=gen, label=f"charger {off:#x}")
+                    check(r0 == want, f"charger {off:#x} sim {simv:#x} plugged {plugged}: {r0}")
+                    n += 1
+            e.wr(STATE + ST["sim_touch"], b"\x00")
+            sim["charger"] = 0
     return {"site_runs": n}
 
 
@@ -673,7 +697,30 @@ def gate_button(img: bytes) -> dict:
     want = [[b"\x01"], [], [b"\x00"], [b"\x01"], [b"\x00"]]
     check(got == want, f"button notifications {got} != {want}")
     check(all(s_ == slot for s_, _d in sim["notify"]), "button notified on another slot")
-    return {"edges": 4}
+    # simulated touch (Control Point A1): IRQ callback once per press, notify both edges
+    ctrl_h = next(vh for dh, p, vh, u in g["chars"] if u == B.UUID_CTRL)
+    got = []
+    for cmd in (b"\xa1\x01\x00", b"\xa1\x01\x00", b"\xa1\x00\x00", b"\xa1\x01\x00", b"\xa1\xff\x00"):
+        k, irq = len(sim["notify"]), sim["touch_irq"]
+        ev_write(e, 0x686A, ctrl_h, cmd)
+        main_step(e)
+        got.append((sim["touch_irq"] - irq, [d for _s, d in sim["notify"][k:]]))
+    want = [(1, [b"\x01"]), (0, []), (0, [b"\x00"]), (1, [b"\x01"]), (0, [b"\x00"])]
+    check(got == want, f"simulated touch {got} != {want}")
+    ev_write(e, 0x686A, ctrl_h, b"\xa1\x01\x00")
+    main_step(e)
+    e.site(B.H_DISC, label="disconnect")
+    check(e.st("sim_touch") == 0, "simulated touch kept after a disconnect")
+    # RAM peek: A0 op arg -> 6 bytes at 0x20000000 + (op-2)*0x600 + arg*6
+    for op, arg in ((2, 0), (3, 0x45), (22, 0x10)):
+        a = 0x20000000 + (op - 2) * 0x600 + arg * 6
+        ev_write(e, 0x686A, ctrl_h, bytes([0xA0, op, arg]))
+        ev_read(e, 0x686A, ctrl_h)
+        check(sim["read_rsp"][-1] == bytes([0xA0, op]) + e.rd(a, 6), f"peek {a:#x}: {sim['read_rsp'][-1].hex()}")
+    ev_write(e, 0x686A, ctrl_h, b"\xa0\x17\xff")
+    ev_read(e, 0x686A, ctrl_h)
+    check(sim["read_rsp"][-1] == b"\xa0\x17" + bytes(6), "peek past the end of RAM")
+    return {"edges": 4, "simulated": 5, "peeks": 4}
 
 
 def gate_acc(img: bytes) -> dict:

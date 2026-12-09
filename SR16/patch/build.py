@@ -64,9 +64,16 @@ STOCK_DELTAS = (0x70, 0x0B, 0x41, 0xFA)
 H_BOOT, H_ADV, H_READ, H_WRITE, H_LOOP, H_DISC, H_CCCD = 0x1C176, 0x0AA3A, 0x0ACD6, 0x0AD32, 0x1C224, 0x0AC48, 0x0AC2A
 H_ACC_TICK, H_ACC_TAP, H_HX_WREG, H_HX_RREG, H_HX_BURST, H_HX_TICK = 0x06370, 0x05766, 0x1965A, 0x18D12, 0x16D1C, 0x1D670
 H_CONN_A, H_CONN_B = 0x0ACA4, 0x0F228   # SR16 only: stock slow-interval requests
+H_TOUCH_A, H_TOUCH_B = 0x1976C, 0x2AFF8  # SR16 only: stock touch pin reads (simulated touch)
+# SR16 only: the 6 calls of the charger detector 0x1001F6DC (ADC: 0 none, 1/2 plugged). During simulated
+# touches it says "no charger": the stock unplug handling runs, full UI on the charger (camera tests).
+# Hooking the 21 charge-state reads (0x1000E110) instead was not enough: the charger task 0x1000DB78
+# redraws the charge page every tick while plugged and awake.
+H_CHARGER = (0x0DB7A, 0x1AB1E, 0x1C5E6, 0x1C680, 0x1C6B8, 0x1C6E0)
 STAGE_HOOKS = {
     1: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD),
-    2: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD, H_LOOP, H_ACC_TICK, H_ACC_TAP, H_CONN_A, H_CONN_B),
+    2: (H_BOOT, H_ADV, H_READ, H_WRITE, H_DISC, H_CCCD, H_LOOP, H_ACC_TICK, H_ACC_TAP, H_CONN_A, H_CONN_B,
+        H_TOUCH_A, H_TOUCH_B) + H_CHARGER,
 }
 HOOKS = {
     H_BOOT: (0x1DAB4, "trampoline_boot"),            # [0x1AD32] main(): before advertising starts
@@ -77,6 +84,9 @@ HOOKS = {
     H_DISC: (0x1FC24, "trampoline_disconnect"),      # [0x0C0BC] event 4
     H_CCCD: (0x20420, "trampoline_cccd"),            # [0x0C09E] event 0x2000
     H_ACC_TICK: (0x05280, "trampoline_acc_tick"),
+    **{h: (0x1F6DC, "trampoline_charger") for h in H_CHARGER},   # (SR16) charger detector calls
+    H_TOUCH_A: (0x164D8, "trampoline_touch_read"),   # (SR16) touch poll: gpio_read(10)
+    H_TOUCH_B: (0x164D8, "trampoline_touch_read"),   # (SR16) GPIO 10 IRQ callback: gpio_read(10)
     H_CONN_A: (0x1EA1C, "trampoline_conn_gate"),     # (SR16) event 0x8000: 187.5 ms request
     H_CONN_B: (0x1EA1C, "trampoline_conn_gate"),     # (SR16) 0x1000F200: 125/187.5 ms request    # [0x09668] accel timer callback
     H_ACC_TAP: (bytes.fromhex("5a48417a"), "trampoline_acc_tap"),  # [0x0847A] ldr r0,=0x200025E0; ldrb r1,[r0,#9]

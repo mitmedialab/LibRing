@@ -125,6 +125,7 @@ typedef void     (*fn_void_t)(void);
 typedef void     (*fn_conn_param_t)(const uint16_t *min_max_lat_to);
 typedef uint32_t (*fn_gpio_read_t)(uint32_t pin);
 typedef void     (*fn_u32_t)(uint32_t);
+typedef uint32_t (*fn_ret_u32_t)(void);
 
 #define STOCK_GET_BLE_ADDR   ((fn_get_addr_t)0x1001E8FDu)      /* [0x1001FA11] */
 #define STOCK_SET_ADV_DATA   ((fn_set_adv_t)0x1001E7EDu)       /* [0x1001F901] */
@@ -144,6 +145,10 @@ typedef void     (*fn_u32_t)(uint32_t);
 #define STOCK_DELAY_MS       ((fn_u32_t)0x1001E275u)           /* [0x1001F32D] */
 #define STOCK_GPIO_READ      ((fn_gpio_read_t)0x100164D9u)     /* (pin) -> 0/1, input register (SR16) */
 #define BTN_GPIO             10u                               /* touch button: GPIO 10 IRQ cb 0x1002AFF4 */
+#define STOCK_TOUCH_IRQ_CB   ((fn_void_t)0x1002AFF5u)          /* GPIO 10 callback: starts the touch poll */
+#define SIM_TOUCH_ON         0x80u
+#define SIM_TOUCH_IRQ        0x40u
+#define STOCK_CHARGER_DETECT ((fn_ret_u32_t)0x1001F6DDu)      /* charger ADC: 0 none, 1/2 plugged */
 #define STOCK_CONN_PARAM     ((fn_conn_param_t)0x1001EA1Du)    /* {min, max, latency, timeout}: L2CAP update request (as FUN_1000F214) */
 
 typedef struct __attribute__((packed)) {
@@ -188,7 +193,8 @@ typedef struct {
     uint16_t acc_sent;           /* +0x2A (2) delivered ACC notifications */
     uint8_t  opt_timer_node[26]; /* +0x2C (26) -> 0x46 (stock timer: fields up to +0x19, SR16 0x10011250) */
     uint8_t  btn_last;           /* +0x46 (1)  touch button level last notified (GPIO 10, 1 = touched) */
-    uint8_t  btn_spare;          /* +0x47 (1) */
+    uint8_t  sim_touch;          /* +0x47 (1)  simulated touch (Control Point A1): bit7 on, bit6 IRQ due,
+                                  *  bit0 level; 0 = the real pin */
     uint8_t  cmd_q[CMD_SLOTS][2];/* +0x48 (18) -> 0x5A (pure 2-byte write FIFO, never TX-blocked) */
     uint8_t  conn_fast;          /* +0x5A (1)  bits 1:0 interval requested while streaming (0 none,
                                   *  1 = 7.5-10 ms, 2 = 15-30 ms Apple-safe), bits 7:2 re-requests (sat) */
@@ -374,6 +380,7 @@ void patch_on_disconnect(void) {
     st->led_off_mask = 0u;
     st->conn_fast = 0u;
     st->conn_press = 0u;
+    st->sim_touch = 0u;   /* back to the real touch pin */
     if (st->opt_owned || st->ppg_timer_running) {
         st->cleanup_req |= CLEANUP_PPG;
     }
@@ -524,6 +531,31 @@ uint32_t patch_adv_passthru(uint8_t *adv_buf, uint32_t adv_len, uint8_t *sr_buf,
     return STOCK_SET_ADV_DATA(adv_buf, adv_len, sr_buf, sr_len);
 }
 
+/* HOOK_TOUCH_READ (stage 2+): the stock touch code reads GPIO 10 at 2 places (IRQ callback
+ * 0x1002AFF8, touch poll 0x1001976C, 1 = touched). A simulated touch (Control Point
+ * [A1, level, 0], for camera tests from the PC) replaces the pin level. Runs in IRQ/timer context. */
+SEC46_USED
+uint32_t patch_touch_read(uint32_t pin) {
+    patch03b_state_t *st = get_state();
+    if (st->magic == PATCH_MAGIC && pin == BTN_GPIO && (st->sim_touch & SIM_TOUCH_ON) != 0u) {
+        return st->sim_touch & 1u;
+    }
+    return STOCK_GPIO_READ(pin);
+}
+
+/* HOOK_CHARGER (stage 2+): the 6 calls of the stock charger detector 0x1001F6DC (0 none, 1/2 plugged).
+ * While a simulated touch is in use (camera tests) it says "no charger": the stock unplug handling
+ * runs and the full UI works on the charger (stock: charge page only, redrawn every tick by the charger
+ * task 0x1000DB78). The charger chip still charges. Real state again on [A1 FF 00] or a disconnection. */
+SEC46_USED
+uint32_t patch_charger(void) {
+    patch03b_state_t *st = get_state();
+    if (st->magic == PATCH_MAGIC && (st->sim_touch & SIM_TOUCH_ON) != 0u) {
+        return 0u;
+    }
+    return STOCK_CHARGER_DETECT();
+}
+
 /* HOOK_CONN_SLOW (stage 2+): the stock firmware asks for a slow connection interval once per
  * connection (event 0x8000 -> 187.5 ms, 0x1000ACA4; 0x1000F200 -> 125/187.5 ms). 187.5 ms
  * allows ~5 notifications/s: while a sensor streams, skip it (live 2026-12-08: 5 s at ~5/s,
@@ -579,7 +611,7 @@ void patch_att_read(uint32_t r0, uint32_t r1) {
         return;
     }
     if (chr_uuid == UUID16_BTN_CHAR) {
-        buf[0] = (uint8_t)STOCK_GPIO_READ(BTN_GPIO);
+        buf[0] = (uint8_t)patch_touch_read(BTN_GPIO);
         STOCK_ATT_READ_RSP(1u, buf);
         return;
     }
@@ -632,6 +664,19 @@ void patch_att_write(uint32_t uuid16, uint32_t len, const uint8_t *data) {
 
     if (uuid16 == UUID16_CTRL_POINT || uuid16 == UUID16_PPG_CHAR) {
         if (data == NULL || len < 2u || len > 3u) {
+            return;
+        }
+        if (uuid16 == UUID16_CTRL_POINT && len == 3u && data[0] == 0xA1u) {
+            /* simulated touch: [A1, 1, 0] touch, [A1, 0, 0] release, [A1, FF, 0] real pin again */
+            uint8_t lvl = data[1];
+            uint8_t v = 0u;
+            if (lvl != 0xFFu) {
+                v = (uint8_t)(SIM_TOUCH_ON | (lvl ? 1u : 0u));
+                if (lvl && (st->sim_touch & 1u) == 0u) {
+                    v |= SIM_TOUCH_IRQ;      /* rising edge: the main loop runs the IRQ callback */
+                }
+            }
+            st->sim_touch = v;
             return;
         }
         if (uuid16 == UUID16_CTRL_POINT && len == 3u && data[0] == 0xA0u) {
@@ -838,7 +883,11 @@ void patch_main_step(void) {
 
     /* Touch button, as the SR08: 1 byte (1 = touched) on every change, while subscribed.
      * The stock UI keeps the button (modes, display). */
-    uint8_t btn = (uint8_t)STOCK_GPIO_READ(BTN_GPIO);
+    if ((st->sim_touch & SIM_TOUCH_IRQ) != 0u) {   /* simulated touch: what the pin IRQ does */
+        st->sim_touch &= (uint8_t)~SIM_TOUCH_IRQ;
+        STOCK_TOUCH_IRQ_CB();
+    }
+    uint8_t btn = (uint8_t)patch_touch_read(BTN_GPIO);
     if (btn != st->btn_last) {
         if ((read_rep_cccd(SLOT_LIBRING_BTN) & 1u) == 0u || STOCK_NOTIFY_SLOT(SLOT_LIBRING_BTN, 1u, &btn) != 0u) {
             st->btn_last = btn;   /* else: notify busy, retry at the next pass */
@@ -945,6 +994,17 @@ static void diag_reply(patch03b_state_t *st, uint8_t *out_buf) {
             out_buf[6] = st->acc_drops;
             out_buf[7] = st->acc_overrun;
             return;
+        }
+        return;
+    }
+    /* A0 op arg, op 2..23: RAM peek, 6 bytes at 0x20000000 + (op-2)*0x600 + arg*6 (read-only) */
+    if (op >= 2u && op <= 23u) {
+        uint32_t a = 0x20000000u + (uint32_t)(op - 2u) * 0x600u + (uint32_t)arg * 6u;
+        if (a + 6u <= 0x20008000u) {
+            const volatile uint8_t *m = (const volatile uint8_t *)a;
+            for (uint32_t i = 0u; i < 6u; i++) {
+                out_buf[2u + i] = m[i];
+            }
         }
         return;
     }
@@ -1603,6 +1663,26 @@ void trampoline_main_loop(void) {
         "bl    patch_main_step\n"
         "pop   {r4, pc}\n"
         ".ltorg\n"
+    );
+}
+
+/* HOOK_TOUCH_READ (SR16 0x1001976C, 0x1002AFF8), replacing `bl gpio_read(10)` */
+TRAMPOLINE
+void trampoline_touch_read(void) {
+    __asm__ volatile(
+        "push  {r4, lr}\n"
+        "bl    patch_touch_read\n"
+        "pop   {r4, pc}\n"
+    );
+}
+
+/* HOOK_CHARGER (6 SR16 sites), replacing `bl charger_detect()` */
+TRAMPOLINE
+void trampoline_charger(void) {
+    __asm__ volatile(
+        "push  {r4, lr}\n"
+        "bl    patch_charger\n"
+        "pop   {r4, pc}\n"
     );
 }
 
