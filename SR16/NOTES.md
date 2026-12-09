@@ -359,3 +359,16 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   RTC, display wakes), that's ~5-10 % more battery life; with the screen on (mA) it's noise.
   Cost: slower discovery and reconnects (web apps, flasher). The interval is the immediate at
   0x10013E1E (`movs r2,#0x7d; lsls r2,#3` = 1000 units): a 1-instruction patch if wanted.
+
+## RSSI hunt in the radio registers (2026-12-09 evening, LIVE)
+
+- Similar chip with a datasheet = PAR2801 (PAJ2801UA-40 module manual): no register map. The
+  PAR2860 SDK (`SY01/ref/BT_beacon_PAR`, ARMCM0.h): LL_BASE 0x40020000, MDM_BASE 0x40030000,
+  radio regs indirect via 0x40000018 (RF_ADDR, RF_WDATA, RF_RDY, RF_RDATA at +4).
+- Bulk read region 3 = peripherals. Both blocks repeat every 256 B. Reading **0x40020080-FF drops
+  the link** (no reset; likely the packet buffer/FIFO); 0x40020000-7F and 0x40030000-FF are safe.
+- 40 snapshots at 5 cm and at 3 m (new connection each): **no byte follows the distance**.
+  0x4002000F ~41 both; 0x40030026 ~119/117 (55 in an earlier connection); 0x40030028 noisy
+  124..172 both; 0x40020025 = 12 / 15 / 10 per connection (hop increment, 5..16); 0x40020020 counts.
+- Left: the 0x40020080 block word by word, the indirect radio registers, or the scan-report code
+  of the BLE lib in the stock image (writes gap_scan_report_evt.rssi) to see where it reads it.
