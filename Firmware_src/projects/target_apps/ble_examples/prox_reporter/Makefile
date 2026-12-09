@@ -121,6 +121,7 @@ C_SRC_DIRS := \
     $(PROJ_SRC)                             \
     $(PROJ_SRC)/accelerometer               \
     $(PROJ_SRC)/fluid                       \
+    $(PROJ_SRC)/ledsense                    \
     $(PROJ_SRC)/ppg                         \
     $(PROJ_SRC)/prox                        \
     $(PROJ_SRC)/custom_profile              \

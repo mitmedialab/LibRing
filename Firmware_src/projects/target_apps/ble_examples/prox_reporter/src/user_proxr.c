@@ -35,6 +35,7 @@
 #include "user_custs1_impl.h"
 
 #include "fluid/fluid_5x25.h"
+#include "ledsense/led_sense.h"
 #include "ppg/HX3918.h"
 #include "prox/proximity.h"
 
@@ -204,6 +205,40 @@ static void display_set_mode(display_mode_t mode)
     }
 }
 
+// LED sensing (ledsense/led_sense.c): the display is off meanwhile, its mode restored after
+static display_mode_t led_sense_saved_mode;
+
+static void led_sense_cmd(const uint8_t *value, uint16_t len)
+{
+    // The results are notifications of the PPG characteristic, whose subscription
+    // starts the PPG sensor: stop it (and its LED, which would light the display LEDs).
+    // It stays off while sensing (user_ppg_streaming()).
+    user_ppg_streaming(false);
+    if (!led_sense_active()) {
+        led_sense_saved_mode = display_mode;
+        display_set_mode(DISPLAY_OFF); // before: LED_GPIO_mode() is ignored while active
+        if (LED_Display_state) {
+            // charge indicators with the display off (update_charging(), which lights
+            // them again after)
+            LED_GPIO_mode(0);
+            if (display_off_keeps_awake) {
+                arch_force_active_mode(); // LED_GPIO_mode(0) restored the sleep mode
+            }
+        }
+    }
+    if (!led_sense_command(value, len)) {
+        display_set_mode(led_sense_saved_mode);
+    }
+}
+
+static void led_sense_end(void)
+{
+    if (led_sense_active()) {
+        led_sense_stop();
+        display_set_mode(led_sense_saved_mode);
+    }
+}
+
 // Button held RESET_PRESS_TIME after the long press: reset the ring
 static void button_reset_timer_cb(void)
 {
@@ -214,7 +249,11 @@ static void button_reset_timer_cb(void)
 // Button held LONG_PRESS_TIME: change the display mode (released before = no effect)
 static void button_hold_timer_cb(void)
 {
-    display_next_mode();
+    if (led_sense_active()) {
+        led_sense_end(); // the long press only stops the LED sensing
+    } else {
+        display_next_mode();
+    }
     button_hold_timer_hnd = app_easy_timer(RESET_PRESS_TIME, button_reset_timer_cb);
 }
 
@@ -234,6 +273,9 @@ void calcTime()
 void LED_GPIO_mode(uint8_t mode)
 {
         arch_printf("LED_GPIO_mode: %i\r\n", mode);
+        if (led_sense_active()) {
+                return; // the LED pins belong to the LED sensing
+        }
         if(mode == 1)
         {
                 if(LED_Display_state != 1)
@@ -323,10 +365,18 @@ void refreshMenu()
 // LEDs of a display line at a tick of its slot: the display content (not with the
 // display off), the test overlay and the indicators during LED_ON_TICKS, the charge
 // indicators (line 5) during LED_CHARGE_TICKS
+// Brightness set by the client ([0xF2, ticks], 1-6, 6 = 100 % of the line slot; 0 or
+// a new connection: LED_ON_TICKS)
+static uint8_t display_on_ticks = LED_ON_TICKS;
+// Blink ([0xF2, ticks, on, off]): the whole display on during `on` ticks of 0.25 ms,
+// off during `off` ticks (e.g. 16/16 = 125 Hz), until the disconnection; 0/0: steady
+static uint8_t blink_on_ticks, blink_off_ticks, blink_tick;
+static bool blink_dark;
+
 static uint8_t line_bits(int line, uint8_t tick)
 {
     uint8_t bits = 0;
-    if (tick < LED_ON_TICKS && display_mode != DISPLAY_OFF) {
+    if (tick < display_on_ticks && display_mode != DISPLAY_OFF && !blink_dark) {
         bits = LED_Buffer[line] | LED_overlay[line] | (line == 5 ? LED_indicators : 0);
     }
     if (line == 5 && tick < LED_CHARGE_TICKS) {
@@ -339,6 +389,17 @@ static uint8_t line_bits(int line, uint8_t tick)
 static void timer_cb(void)
 {
     static uint8_t line_tick = 0, shown = 0;
+    if (led_sense_timer_isr()) {
+        return; // timer0 drives the LED sensing instead
+    }
+    if (blink_on_ticks) {
+        if (++blink_tick >= (blink_dark ? blink_off_ticks : blink_on_ticks)) {
+            blink_tick = 0;
+            blink_dark = !blink_dark;
+        }
+    } else {
+        blink_dark = false;
+    }
     if (!LED_Display_state) {
         return;
     }
@@ -468,7 +529,8 @@ static uint8_t ppg_hold = 0;
 static bool ppg_touched = false;
 
 void user_ppg_streaming(bool enable) {
-    if (enable ? (ppg_streaming || suota_active) : !(ppg_streaming || ppg_touched)) {
+    if (enable ? (ppg_streaming || suota_active || led_sense_active())
+               : !(ppg_streaming || ppg_touched)) {
         return;
     }
     if (enable) {
@@ -560,6 +622,10 @@ static void debug_read(void)
 //                       on line 0-5 (5: P2_9, not used by the display); line 0xFF:
 //                       clear all
 //   [0xF4, mode]        display mode: 0 fluid, 1 ring ID, 2 off (as the long press)
+//   [0xF2, ticks]       display brightness: LEDs on during 1-6 of the 6 ticks of a line
+//                       (6: 100 %; 0: default LED_ON_TICKS), until the disconnection
+//   [0xF2, ticks, on, off]  the same + blink: display on for `on` ticks, off for `off`
+//                       (0.25 ms ticks; 16, 16 = 125 Hz; 0, 0 = steady)
 //   [0xF1]              temperature: characteristic value [0xF1, status, RC16M count
 //                       (2 bytes, little endian)], status 1: none in the last 3 s
 //                       (clock_temperature_update())
@@ -604,9 +670,13 @@ void user_ppg_config(const uint8_t *value, uint16_t len) {
     if (suota_active || !has_timer_started) {
         return;
     }
+    if (len >= 2 && value[0] == LED_SENSE_CMD) { // ledsense/led_sense.h
+        led_sense_cmd(value, len);
+        return;
+    }
     // everything but the display mode, the LED overlay and the clock temperature may
     // start the sensor: stopped on disconnection (user_ppg_streaming(false))
-    if (!((len == 2 && value[0] == 0xF4) || (len == 3 && value[0] == 0xF6) || (len == 1 && value[0] == 0xF1))) {
+    if (!((len == 2 && (value[0] == 0xF4 || value[0] == 0xF2)) || (len == 4 && value[0] == 0xF2) || (len == 3 && value[0] == 0xF6) || (len == 1 && value[0] == 0xF1))) {
         ppg_touched = true;
     }
     if (len == 2 && value[0] == 0xFC) {
@@ -623,6 +693,11 @@ void user_ppg_config(const uint8_t *value, uint16_t len) {
         ppg_set_spo2_currents(value[1], value[2]);
     } else if (len == 1 && value[0] == 0xF5) {
         debug_read();
+    } else if ((len == 2 || len == 4) && value[0] == 0xF2) {
+        display_on_ticks = (value[1] && value[1] <= LED_TICKS_PER_LINE) ? value[1] : LED_ON_TICKS;
+        bool blink = len == 4 && value[2] && value[3];
+        blink_on_ticks = blink ? value[2] : 0;
+        blink_off_ticks = blink ? value[3] : 0;
     } else if (len == 2 && value[0] == 0xF4) {
         if (value[1] <= DISPLAY_OFF) {
             display_set_mode((display_mode_t)value[1]);
@@ -831,7 +906,7 @@ static void update_charging(void)
     }
 
     bool lit = LED_charge_indicators != 0;
-    if (display_started && display_mode == DISPLAY_OFF) {
+    if (display_started && display_mode == DISPLAY_OFF && !led_sense_active()) {
         if (lit && !LED_Display_state) {
             LED_GPIO_mode(1);
         } else if (!lit && LED_Display_state) {
@@ -1210,6 +1285,7 @@ void user_app_on_init(void)
 static void fluid_timer_cb(void)
 {
     fluid_calls++;
+    led_sense_poll();
     if (!suota_active && user_state == FLUID_MODE && LED_Display_state
             && display_mode == DISPLAY_FLUID) {
         uint32_t t0 = lld_evt_time_get();
@@ -1323,6 +1399,7 @@ void on_suotar_status_change(const uint8_t suotar_event)
     if (suotar_event == SUOTAR_START) {
         user_ppg_streaming(false); // before suota_active (ppg_stop() uses the I2C)
         prox_enable(false);        // radio for the update only
+        led_sense_end();           // LED pins and timer0 back to the display
         suota_active = true;
         LED_GPIO_mode(0);
         arch_force_active_mode(); // stay awake during the update (keeps the I2C setup)
@@ -1364,6 +1441,9 @@ void user_app_on_disconnect(struct gapc_disconnect_ind const *param)
     user_accel_streaming(false);
     user_ppg_streaming(false);
     memset(LED_overlay, 0, sizeof(LED_overlay));
+    display_on_ticks = LED_ON_TICKS;
+    blink_on_ticks = blink_off_ticks = 0;
+    led_sense_end();
 
     // if (main_timer_hnd != EASY_TIMER_INVALID_TIMER) {
     //     app_easy_timer_cancel(main_timer_hnd);
