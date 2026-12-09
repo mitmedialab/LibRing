@@ -235,3 +235,13 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   (steps, HR, sleep, a sync with the stock app) and check they stay erased.
 - Also erased: the last sector of each bank (0x4E000, 0x7F000), but an OTA of a bigger image
   would take them.
+
+## Accelerometer for apps + fluid (2026-12-09)
+- Stage 4: while the app is on (magic, not closing), the accel tick hook switches the stock accel to
+  50 Hz (same mode as BLE streaming) and the batch hook keeps the latest sample in the app state
+  (+104 x,y,z, +110 count): `lr_accel()`. Measured 49 samples/s. Bug found live: the main loop put
+  the 500 ms timer back whenever no BLE client wanted the accel (now skipped while the app wants it;
+  gate "display" runs main-loop passes to catch it).
+- Axes: 1 g ~ 8192 raw (+-4 g range). X along the finger (screen top up = +1 g), -Y = long side's
+  right end down (mirrored screen, [0x200021E0] = 0), Z out of the screen.
+- App screen is now packed 4 bits/dot (88 B) to free RAM for `lr_vars()` (140 B).

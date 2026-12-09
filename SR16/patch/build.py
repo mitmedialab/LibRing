@@ -320,6 +320,8 @@ def compile_and_link(defines: dict[str, int], load_addr: int) -> tuple[bytes, di
                "-fno-optimize-sibling-calls", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
                "-Wall", "-Wextra", "-Werror",
                *[f"-D{k}={v}u" for k, v in defines.items()],
+               *([f'-DAPP_MAIN="{APP_MAIN}"'] if APP_MAIN else []),
+               f"-I{HERE.parent / 'app'}",
                "-c", str(SRC_PATH), "-o", str(obj)]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode:
@@ -426,6 +428,7 @@ def git_version() -> tuple[int, int, str]:
 
 SKIP_HOOKS: set[int] = set()   # debug variants (--skip-hook): hook sites left stock
 EXTRA_DEFINES: dict[str, int] = {}   # debug variants: extra -D flags
+APP_MAIN = ""                        # stage 4: app source (default ../app/main.c), build.py --app FILE
 
 
 def hooks_for(stage: int) -> dict:
@@ -499,7 +502,10 @@ def main() -> int:
                     help="debug variant: stock advertising data through the hook, only counted")
     ap.add_argument("--no-ram-name", action="store_true",
                     help="debug variant: the advertising hook leaves the stock RAM name alone")
+    ap.add_argument("--app", help="stage 4: app source file instead of app/main.c (e.g. app/examples/fluid.c)")
     a = ap.parse_args()
+    if a.app:
+        globals()["APP_MAIN"] = str(Path(a.app).resolve())
     SKIP_HOOKS.update({"adv": H_ADV}[k] for k in a.skip_hook)
     if a.no_ram_name:
         EXTRA_DEFINES["PATCH_RAM_NAME"] = 0
@@ -510,6 +516,7 @@ def main() -> int:
         import build as _self
         _self.SKIP_HOOKS.update(SKIP_HOOKS)
         _self.EXTRA_DEFINES.update(EXTRA_DEFINES)
+        _self.APP_MAIN = APP_MAIN
     stock = STOCK_PATH.read_bytes()
     img, meta, syms = build(stock, a.stage)
     meta["skip_hooks"] = a.skip_hook

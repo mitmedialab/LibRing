@@ -13,7 +13,7 @@
 #define LR_W 25
 #define LR_H 7
 #define LR_MAX 15                            /* brightest grey level */
-#define LR_VARS_SIZE 60
+#define LR_VARS_SIZE 140
 
 /* constant data (fonts, animations) that may sit in sector 47: use it for big const arrays */
 #define LR_DATA __attribute__((section(".appdata"), aligned(4)))
@@ -25,6 +25,7 @@ void app_loop(void);
 /* display */
 void lr_clear(void);
 void lr_grey(int x, int y, int level);       /* level 0..15 (clipped) */
+void lr_add(int x, int y, int level);        /* adds to the level (saturates at 15): splats, glow */
 int  lr_get(int x, int y);                   /* level at x, y (0 outside the screen) */
 void lr_pixel(int x, int y, int on);         /* on -> current ink level, off -> 0 */
 void lr_ink(int level);                      /* level used by lr_pixel / text / bitmaps (default 15) */
@@ -41,6 +42,9 @@ void lr_anim(const uint8_t *data, const uint8_t *delay, int frames, int bits);
 /* time, state, sensors */
 uint32_t lr_frame(void);                     /* frames since the app started */
 void    *lr_vars(void);                      /* LR_VARS_SIZE bytes of app RAM */
-uint8_t *lr_screen(void);                    /* the app's screen: LR_W * LR_H levels, [y * LR_W + x] */
+int      lr_mirrored(void);                  /* 1 when the stock shows the screen turned 180 degrees
+                                              * (hand setting): flip accelerometer x/y to match */
+int      lr_accel(int *x, int *y, int *z);   /* latest accelerometer sample, raw (1 g ~ 16000):
+                                              * returns 0 before the first one (50 Hz while the app runs) */
 int      lr_button(void);                    /* 1 while the touch button is touched */
 uint16_t lr_battery_mv(void);

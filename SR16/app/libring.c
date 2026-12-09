@@ -1,23 +1,37 @@
-/* libring.c -- display helpers. They draw into the app's own screen lr_screen()
- * (LR_W * LR_H bytes, grey level 0..15 per dot); the patch scans it onto the LEDs. */
+/* libring.c -- display helpers. They draw into the app's own screen (grey level 0..15 per dot,
+ * packed 2 dots per byte: dot i = y * LR_W + x in byte i / 2, low nibble first); the patch scans it
+ * onto the LEDs. */
 #include "libring.h"
 #include "font5x7.h"
 
 uint8_t *lr_ink_ptr(void);                   /* in the patch: current ink level */
+uint8_t *lr_screen4(void);                   /* in the patch: the packed screen (88 bytes) */
+#define SCREEN_BYTES ((LR_W * LR_H + 1) / 2)
 
 void lr_clear(void) {
-    uint8_t *s = lr_screen();
-    for (int i = 0; i < LR_W * LR_H; i++)
+    uint8_t *s = lr_screen4();
+    for (int i = 0; i < SCREEN_BYTES; i++)
         s[i] = 0;
 }
 
 void lr_grey(int x, int y, int level) {
-    if ((unsigned)x < LR_W && (unsigned)y < LR_H)
-        lr_screen()[y * LR_W + x] = (uint8_t)(level < 0 ? 0 : level > LR_MAX ? LR_MAX : level);
+    if ((unsigned)x < LR_W && (unsigned)y < LR_H) {
+        unsigned i = (unsigned)(y * LR_W + x), sh = (i & 1u) * 4u;
+        uint8_t *b = &lr_screen4()[i >> 1];
+        unsigned v = (unsigned)(level < 0 ? 0 : level > LR_MAX ? LR_MAX : level);
+        *b = (uint8_t)((*b & ~(15u << sh)) | v << sh);
+    }
 }
 
 int lr_get(int x, int y) {
-    return ((unsigned)x < LR_W && (unsigned)y < LR_H) ? lr_screen()[y * LR_W + x] : 0;
+    if ((unsigned)x >= LR_W || (unsigned)y >= LR_H)
+        return 0;
+    unsigned i = (unsigned)(y * LR_W + x);
+    return lr_screen4()[i >> 1] >> ((i & 1u) * 4u) & 15;
+}
+
+void lr_add(int x, int y, int level) {
+    lr_grey(x, y, lr_get(x, y) + level);
 }
 
 void lr_ink(int level) {
@@ -60,9 +74,9 @@ void lr_draw_frame(const uint8_t *p, int bits) {
         lr_bitmap(p, LR_W);
         return;
     }
-    uint8_t *s = lr_screen();
-    for (int i = 0; i < LR_W * LR_H; i++)
-        s[i] = (uint8_t)(p[i >> 1] >> ((i & 1) * 4) & 15u);
+    uint8_t *s = lr_screen4();
+    for (int i = 0; i < SCREEN_BYTES; i++)
+        s[i] = p[i];
 }
 
 uint8_t *lr_anim_state(void);                /* in the patch: [0] frame index, [1] frames left */
@@ -84,4 +98,4 @@ void lr_bitmap(const uint8_t *cols, int n) {
     for (int x = 0; x < n && x < LR_W; x++)
         put_col(x, cols[x]);
 }
-/* lr_frame, lr_vars, lr_screen, lr_ink_ptr, lr_anim_state, lr_button, lr_battery_mv: in the patch */
+/* lr_frame, lr_vars, lr_screen4, lr_ink_ptr, lr_anim_state, lr_accel, lr_button, lr_battery_mv: in the patch */

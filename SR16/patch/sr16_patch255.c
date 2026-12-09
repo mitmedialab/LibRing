@@ -225,6 +225,16 @@ static uint8_t enter_acc_50hz_main(patch03b_state_t *st);
 static void release_hx_main(patch03b_state_t *st);
 static void diag_reply(patch03b_state_t *st, uint8_t *out_buf);
 
+/* stage 4 app state, raw view for the always-on accel hooks (struct app_state_t further down) */
+#define APP_ADDR             0x20007EC0u
+#define APP_MAGIC            0x41505031u /* 'APP1' */
+#define APP_OFF_CLOSING      10u
+#define APP_OFF_ACC          104u
+#define APP_OFF_ACC_N        110u
+static inline __attribute__((always_inline)) uint32_t app_wants_acc(void) {
+    return PATCH_STAGE >= 4 && *(volatile uint32_t *)APP_ADDR == APP_MAGIC
+           && *(volatile uint8_t *)(APP_ADDR + APP_OFF_CLOSING) == 0u;
+}
 #if PATCH_STAGE >= 4
 static void app_set(uint32_t on);
 static void app_main_step(void);
@@ -795,6 +805,8 @@ void patch_acc_pre_tick(void) {
             return;
         }
         (void)enter_acc_50hz_main(st);
+    } else if (app_wants_acc()) {
+        (void)enter_acc_50hz_main(st);      /* stage 4 app on: 50 Hz samples for lr_accel() */
     } else if (st->acc_hw_fast != 0u) {
         restore_acc_timer_main(st);
     }
@@ -804,6 +816,19 @@ void patch_acc_pre_tick(void) {
 SEC46_USED
 void patch_acc_on_batch(const int16_t *x_col, const int16_t *y_col, const int16_t *z_col, uint32_t fifo_src) {
     patch03b_state_t *st = get_state();
+    if (st->magic == PATCH_MAGIC && !st->acc_streaming && app_wants_acc()) {
+        uint8_t n = RAM_ACC_CTX[2];         /* stage 4 app: keep the latest sample */
+        if (n > 0u && n <= 32u) {
+            volatile int16_t *acc = (volatile int16_t *)(APP_ADDR + APP_OFF_ACC);
+            acc[0] = x_col[n - 1u];
+            acc[1] = y_col[n - 1u];
+            acc[2] = z_col[n - 1u];
+            (*(volatile uint8_t *)(APP_ADDR + APP_OFF_ACC_N))++;
+            if (*(volatile uint8_t *)(APP_ADDR + APP_OFF_ACC_N) == 0u)
+                *(volatile uint8_t *)(APP_ADDR + APP_OFF_ACC_N) = 1u;
+        }
+        return;
+    }
     if (st->magic != PATCH_MAGIC || !st->acc_streaming) {
         return;
     }
@@ -1511,7 +1536,7 @@ static uint8_t try_send_acc(patch03b_state_t *st) {
 SEC47_NOINLINE
 static void sensor_step_active_main(patch03b_state_t *st) {
     /* Keep 500 ms ACC timer recovery retrying if needed */
-    if (st->acc_hw_fast == 2u || (!st->acc_want && st->acc_hw_fast != 0u)) {
+    if (st->acc_hw_fast == 2u || (!st->acc_want && st->acc_hw_fast != 0u && !app_wants_acc())) {
         restore_acc_timer_main(st);
     }
 
@@ -1887,8 +1912,6 @@ void trampoline_hx_tick_gate(void) {
  * never written by the stock code). */
 #if PATCH_STAGE >= 4
 #include "../app/libring.h"
-#define APP_ADDR             0x20007EC0u
-#define APP_MAGIC            0x41505031u /* 'APP1' */
 #define STOCK_DISPLAY        ((fn_void_t)0x1001A661u)
 #define STOCK_LED_IDLE       ((fn_void_t)0x1001A259u)
 typedef void (*fn_pin_set_t)(uint32_t pin, uint32_t level);
@@ -1921,18 +1944,35 @@ typedef struct {
     uint8_t  press;          /* +12 frames the button has been held */
     uint8_t  anim[2];        /* +13 lr_anim: frame index, frames left */
     uint8_t  wake;           /* +15 app on: wake the screen from the main loop */
-    uint8_t  screen[LR_W * LR_H]; /* +16 (175) grey levels, [y * LR_W + x] */
+    uint8_t  screen[88];     /* +16 grey levels 0..15, 2 dots/byte, dot i = y * LR_W + x in byte i/2,
+                              *      low nibble first (= the 4-bit animation frame format) */
+    int16_t  acc[3];         /* +104 latest accelerometer sample (raw), while the app is on */
+    uint8_t  acc_n;          /* +110 samples received (wraps) */
     uint8_t  pad2;
-    uint8_t  vars[LR_VARS_SIZE];  /* +192 (60) */
+    uint8_t  vars[LR_VARS_SIZE];  /* +112 (140) */
     uint32_t end;            /* +252 */
 } app_state_t;
 _Static_assert(sizeof(app_state_t) == 256u, "app state is 256 bytes");
+_Static_assert(offsetof(app_state_t, closing) == APP_OFF_CLOSING && offsetof(app_state_t, acc) == APP_OFF_ACC
+               && offsetof(app_state_t, acc_n) == APP_OFF_ACC_N, "app state offsets (patch_acc_on_batch)");
 
 static inline app_state_t *app_state(void) { return (app_state_t *)APP_ADDR; }
 
 uint32_t lr_frame(void) { return app_state()->frame; }
 void *lr_vars(void) { return app_state()->vars; }
-uint8_t *lr_screen(void) { return app_state()->screen; }
+uint8_t *lr_screen4(void) { return app_state()->screen; }
+int lr_mirrored(void) { return *RAM_DISP_FLAG == 0u && *RAM_PAGE != 0x19u; }
+int lr_accel(int *x, int *y, int *z) {
+    app_state_t *a = app_state();
+    if (!a->acc_n)
+        return 0;
+    uint32_t pm = irq_lock();
+    *x = a->acc[0];
+    *y = a->acc[1];
+    *z = a->acc[2];
+    irq_unlock(pm);
+    return a->acc_n;
+}
 uint8_t *lr_ink_ptr(void) { return &app_state()->ink; }
 uint8_t *lr_anim_state(void) { return app_state()->anim; }
 int lr_button(void) { return (int)patch_touch_read(BTN_GPIO); }
@@ -1970,7 +2010,10 @@ __attribute__((used)) int32_t __aeabi_idiv(int32_t n, int32_t d) {
 }
 
 #include "../app/libring.c"
-#include "../app/main.c"
+#ifndef APP_MAIN
+#define APP_MAIN "../app/main.c"
+#endif
+#include APP_MAIN
 
 static void app_set(uint32_t on) {          /* on: 1 app on, 0 app off (screen off), 2 reset */
     app_state_t *a = app_state();
@@ -2042,7 +2085,8 @@ static __attribute__((noinline)) void app_scan(app_state_t *a) {   /* plain .tex
     STOCK_LED_IDLE();
     for (uint32_t col = 0u; col < 5u; col++)
         for (uint32_t row = 0u; row < LR_H; row++) {
-            uint32_t v = a->screen[row * LR_W + c * 5u + col] & 15u;
+            uint32_t i = row * LR_W + c * 5u + col;
+            uint32_t v = a->screen[i >> 1] >> ((i & 1u) * 4u) & 15u;
             if (v)
                 app_led(c, row, col, APP_ONTIME[v]);
         }

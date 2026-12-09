@@ -821,7 +821,8 @@ def gate_display(img: bytes) -> dict:
         e.mu.mem_write(IDLE, struct.pack("<H", 9 if i % 7 == 0 else 2))
         del ops[:]
         e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (app on)")
-        scr = e.rd(SCR, 175)
+        raw = e.rd(SCR, 88)
+        scr = bytes(raw[k >> 1] >> ((k & 1) * 4) & 15 for k in range(175))
         cell = i % 5
         got = lit(mirrored)
         want_dots = sorted((cell, r, c) for r in range(7) for c in range(5) if scr[r * 25 + cell * 5 + c] & 15)
@@ -838,6 +839,22 @@ def gate_display(img: bytes) -> dict:
           f"on-times not increasing with the level: {times}")
     check(n["stock"] == 1, "stock refresh ran while the app owns the screen")
     check(n["idle"] == 5 * 300 and seen, f"app on: idle {n['idle']}, dots lit {len(seen)}")
+    # accelerometer for the app: 50 Hz timer while on, latest sample kept, stock 500 ms back after
+    del sim["timer_start"][:]
+    e.site(B.H_ACC_TICK, label="acc tick (app on)")
+    check(sim["timer_start"] and sim["timer_start"][-1][1] == 655, f"app on: accel timer {sim['timer_start']}")
+    for _ in range(3):
+        e.site(B.H_LOOP, label="main loop (app on, accel fast)")
+    check(sim["timer_start"][-1][1] == 655, f"app on: the main loop put the 500 ms accel timer back {sim['timer_start']}")
+    n0 = e.u8(B.APP_ADDR + 110)
+    for k, (x, y, z) in enumerate(((100, -200, 16000), (-5, 7, -9))):
+        e.wr(S_COLS, struct.pack("<hh", 1, x)), e.wr(S_COLS + 64, struct.pack("<hh", 2, y))
+        e.wr(S_COLS + 128, struct.pack("<hh", 3, z)), e.wr(ACC_CTX + 2, b"\x02")
+        e.site(B.H_ACC_TAP, regs={UC_ARM_REG_R5: S_COLS, UC_ARM_REG_R6: S_COLS + 64, UC_ARM_REG_R4: S_COLS + 128},
+               label="acc tap (app on)")
+        got = struct.unpack("<hhh", e.rd(B.APP_ADDR + 104, 6))
+        check(got == (x, y, z) and e.u8(B.APP_ADDR + 110) == (n0 + k + 1) & 0xFF,
+              f"app accel sample {got} != {(x, y, z)}")
     # long press: the stock UI gets the screen back at once (no blank phase)
     e.mu.mem_write(FLAG, b"\x01")
     sim["btn"] = 1
@@ -875,6 +892,14 @@ def gate_display(img: bytes) -> dict:
         e.site(B.H_DISPLAY, allowed=[], label=f"display (stock, {how})")
         check(n["stock"] == k + 2, f"{how}: app came back")
     off_cycle("a2")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
+    e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (app on again)")
+    ev_write(e, 0x686A, ctrl_h, b"\xa2\x00\x00")
+    del sim["timer_start"][:]
+    e.site(B.H_ACC_TICK, label="acc tick (app off)")
+    check(sim["timer_start"] and sim["timer_start"][-1][1] == 16384, f"app off: accel timer {sim['timer_start']}")
+    e.mu.mem_write(IDLE, struct.pack("<H", 0))
+    e.site(B.H_DISPLAY, allowed=[], label="display (stock again)")
     ev_write(e, 0x686A, ctrl_h, b"\xa2\x01\x00")
     e.site(B.H_DISPLAY, allowed=[(IDLE, IDLE + 2)], label="display (app on again)")
     k = n["stock"]

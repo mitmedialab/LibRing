@@ -19,7 +19,7 @@ import build as B  # noqa: E402
 GROUPS = [  # (label, test on symbol name)
     ("animation (anim.h)", lambda n: n.startswith("anim_")),
     ("font 5x7", lambda n: n.startswith("font5x7")),
-    ("app main.c", lambda n: n in ("app_setup", "app_loop")),
+    ("app (main.c or --app)", lambda n: n in ("app_setup", "app_loop", "splat", "clamp")),
     ("app runtime (lr_*, scan)", lambda n: n.startswith(("lr_", "app_", "patch_display", "__aeabi", "put_col",
                                                          "APP_ONTIME"))),
     ("PPG (HX3918)", lambda n: "ppg" in n or "hx" in n or n.startswith(("sensor_", "exec_", "flush_urgent",
@@ -43,7 +43,10 @@ def bar(label, size, scale, width=46, mark="*"):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stage", type=int, default=4, choices=(1, 2, 3, 4))
+    ap.add_argument("--app", help="app source (default app/main.c)")
     a = ap.parse_args()
+    if a.app:
+        B.APP_MAIN = os.path.abspath(a.app)
     img, meta, syms = B.build(B.STOCK_PATH.read_bytes(), a.stage)
     stock = B.PATCH_OFF
     patch = len(img) - stock
