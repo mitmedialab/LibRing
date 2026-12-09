@@ -23,7 +23,8 @@ One character = one 5 x 7 cell, so 5 characters fit; longer text scrolls.
 ## Next steps
 1. Keep the screen on while the app owns it (the stock timeout still stops the display timer
    ~8 s after the last touch); long press = give the screen back.
-2. Measure the frame rate (camera) and give `lr_millis()`.
+2. Frame rate measured: **~27 frames/s** (frame counter +120 in 4.5 s; 5 cells per frame = ~133
+   cell scans/s, same as the stock scan). `lr_millis()` ~ `lr_frame() * 37` until a real clock.
 3. Grey levels: the display timer period and the LED on-time both follow a mode byte (1/2/3,
    0x10019CC0 = brightness?); per-dot on-time or PWM over frames.
 4. Animations: frames in flash from `make flash` (GIF -> columns tool), later uploaded over BLE.

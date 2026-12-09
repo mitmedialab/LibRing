@@ -12,7 +12,7 @@ void app_setup(void) {
 
 void app_loop(void) {
     struct vars *v = lr_vars();
-    if (lr_frame() % 4u)                      /* one column every 4 frames */
+    if (lr_frame() % 4u)                      /* one column every 4 frames (~27 frames/s) */
         return;
     lr_clear();
     lr_text(LR_W - v->scroll, "LibRing");
