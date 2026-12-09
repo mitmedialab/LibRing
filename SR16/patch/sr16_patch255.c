@@ -386,8 +386,7 @@ void patch_on_disconnect(void) {
     st->led_off_mask = 0u;
     st->conn_fast = 0u;
     st->conn_press = 0u;
-    st->sim_touch = 0u;
-    app_set(0u);   /* back to the real touch pin */
+    st->sim_touch = 0u;   /* back to the real touch pin */
     if (st->opt_owned || st->ppg_timer_running) {
         st->cleanup_req |= CLEANUP_PPG;
     }
@@ -1842,7 +1841,8 @@ void trampoline_hx_tick_gate(void) {
  * The stock screen timeout is held off: the UI tick 0x10019E28 counts idle ticks in the halfword
  * 0x200021F8 and turns the screen off (0x1001A818) at the limit from 0x1001ED6C (5 by default;
  * actions at counts 1, 2, 5): the app caps the count at 3.
- * Control Point [A2, 1, 0] = app on, [A2, 0, 0] = off; a disconnect or a reboot turns it off.
+ * Control Point [A2, 1, 0] = app on, [A2, 0, 0] = off; the app keeps running after a disconnect
+ * (standalone animations); a long press or a reboot also stops it.
  * Off = screen off, the stock way: the app goes blank ("closing") and sets the idle count to
  * APP_IDLE_CLOSE, so the next UI tick turns the screen off through its own timeout path; the next
  * screen-on resets the count (0x1001AAF4) and the stock UI is back.
@@ -1880,7 +1880,8 @@ typedef struct {
     uint8_t  closing;        /* +10 app off: blank until the stock timeout turns the screen off */
     uint8_t  ink;            /* +11 lr_ink level */
     uint8_t  press;          /* +12 frames the button has been held */
-    uint8_t  pad[3];
+    uint8_t  anim[2];        /* +13 lr_anim: frame index, frames left */
+    uint8_t  pad[1];
     uint8_t  screen[LR_W * LR_H]; /* +16 (175) grey levels, [y * LR_W + x] */
     uint8_t  pad2;
     uint8_t  vars[LR_VARS_SIZE];  /* +192 (60) */
@@ -1894,6 +1895,7 @@ uint32_t lr_frame(void) { return app_state()->frame; }
 void *lr_vars(void) { return app_state()->vars; }
 uint8_t *lr_screen(void) { return app_state()->screen; }
 uint8_t *lr_ink_ptr(void) { return &app_state()->ink; }
+uint8_t *lr_anim_state(void) { return app_state()->anim; }
 int lr_button(void) { return (int)patch_touch_read(BTN_GPIO); }
 uint16_t lr_battery_mv(void) { return *RAM_BATT_MV; }
 

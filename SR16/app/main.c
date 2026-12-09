@@ -1,6 +1,8 @@
-/* main.c -- your ring app. Build: cd ../patch && python3 build.py --stage 4
- * Demo: "LibRing" scrolls once, then a grey ramp (levels 0..15) for 3 s, again and again. */
+/* main.c -- your ring app. Build + flash: cd app && make flash   (make flash GIF=my.gif)
+ * With frames in anim.h (make GIF=...): plays the animation. Without: "LibRing" scrolls once,
+ * then a grey ramp (levels 0..15) for 3 s, again and again. */
 #include "libring.h"
+#include "anim.h"
 
 struct vars {                                 /* app state lives here (no static variables) */
     int scroll;
@@ -12,6 +14,10 @@ void app_setup(void) {
 }
 
 void app_loop(void) {
+#if ANIM_FRAMES
+    lr_anim(anim_data, anim_delay, ANIM_FRAMES, ANIM_BITS);
+    return;
+#endif
     struct vars *v = lr_vars();
     if (v->ramp) {
         if (--v->ramp == 0)

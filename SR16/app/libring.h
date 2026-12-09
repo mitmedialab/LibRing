@@ -15,6 +15,9 @@
 #define LR_MAX 15                            /* brightest grey level */
 #define LR_VARS_SIZE 60
 
+/* constant data (fonts, animations) that may sit in sector 47: use it for big const arrays */
+#define LR_DATA __attribute__((section(".appdata"), aligned(4)))
+
 /* app entry points (write them in main.c) */
 void app_setup(void);
 void app_loop(void);
@@ -29,6 +32,11 @@ int  lr_char(int x, char c);                 /* draws one 5x7 glyph at column x;
 int  lr_text(int x, const char *s);          /* draws a string from column x; returns the end column */
 int  lr_text_width(const char *s);           /* 5 columns per character */
 void lr_bitmap(const uint8_t *cols, int n);  /* n columns, bit 0 = top row (same format as the font) */
+void lr_draw_frame(const uint8_t *p, int bits);  /* bits 1: 25 columns (bit 0 = top row);
+                                                  * bits 4: 88 bytes, 2 dots/byte, row by row, low nibble first */
+void lr_anim(const uint8_t *data, const uint8_t *delay, int frames, int bits);
+                                             /* call from app_loop: plays the frames in a loop
+                                              * (tools/gif2ring.py writes them into anim.h) */
 
 /* time, state, sensors */
 uint32_t lr_frame(void);                     /* frames since the app started */

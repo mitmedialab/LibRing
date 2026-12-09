@@ -217,3 +217,5 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   UI back. Details: app/README.md.
 - 16 grey levels (per-dot on-time, own copy of led_on) + long press = stock UI back: live; levels
   not calibrated (the phone camera saturates).
+- `app/Makefile` + `tools/gif2ring.py`: `make flash GIF=x.gif` plays the GIF on the ring (live with
+  the wave example, standalone: the app now survives the BLE disconnect).

@@ -12,6 +12,7 @@ Handles come from patch/build/*.json (written by build.py), defaults below.
   python3 sr16_libring.py acc     ADDR [SECONDS]  # stage >= 2: accelerometer stream, rate
   python3 sr16_libring.py ppg     ADDR [SECONDS]  # stage 3: PPG packets
   python3 sr16_libring.py both    ADDR [SECONDS]  # stage 3: accel + PPG together (rates, longest gaps)
+  python3 sr16_libring.py app     ADDR on|off     # stage 4: the app (app/main.c) owns the screen / stops
   python3 sr16_libring.py time    ADDR            # set the ring clock to the PC's local time
 
 Diagnostics (Control Point): write [A0, op, arg], then read 8 bytes [A0, op, ...]:
@@ -136,6 +137,22 @@ async def set_time(L, t=None):
     n = t or time.localtime()
     await L.write_cmd(RW_WRITE, rw_frame(bytes([2, 1, 0, n.tm_year - 2000, n.tm_mon, n.tm_mday,
                                                  n.tm_hour, n.tm_min, n.tm_sec])))
+
+
+async def cmd_app(addr, onoff):
+    """Stage 4 app: on = it owns the screen (a simulated tap wakes the display first) and keeps
+    running after the disconnect; off = screen off. A long press on the ring also stops it."""
+    async with Link(addr) as L:
+        if onoff == "on":
+            await L.write(H["CTRL"], bytes([0xA1, 1, 0]))     # simulated tap: screen on
+            await asyncio.sleep(0.3)
+            await L.write(H["CTRL"], bytes([0xA1, 0xFF, 0]))  # back to the real button
+            await asyncio.sleep(0.5)
+            await L.write(H["CTRL"], bytes([0xA2, 1, 0]))
+        else:
+            await L.write(H["CTRL"], bytes([0xA2, 0, 0]))
+        await asyncio.sleep(0.3)
+        print("app", onoff)
 
 
 async def cmd_time(addr):
@@ -275,9 +292,9 @@ def show_ppg(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg", "both", "time"])
+    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg", "both", "time", "app"])
     ap.add_argument("addr")
-    ap.add_argument("seconds", nargs="?", type=float, default=10)
+    ap.add_argument("seconds", nargs="?", default="10", help="SECONDS, or on|off for app")
     a = ap.parse_args()
     load_handles()
     if a.cmd == "diag":
@@ -287,13 +304,15 @@ def main():
     elif a.cmd == "battery":
         asyncio.run(cmd_battery(a.addr))
     elif a.cmd == "both":
-        asyncio.run(stream_both(a.addr, a.seconds))
+        asyncio.run(stream_both(a.addr, float(a.seconds)))
+    elif a.cmd == "app":
+        asyncio.run(cmd_app(a.addr, a.seconds))
     elif a.cmd == "time":
         asyncio.run(cmd_time(a.addr))
     elif a.cmd == "acc":
-        asyncio.run(stream(a.addr, a.seconds, H["ACC"], H["ACC_CCCD"], show_acc))
+        asyncio.run(stream(a.addr, float(a.seconds), H["ACC"], H["ACC_CCCD"], show_acc))
     else:
-        asyncio.run(stream(a.addr, a.seconds, H["PPG"], H["PPG_CCCD"], show_ppg))
+        asyncio.run(stream(a.addr, float(a.seconds), H["PPG"], H["PPG_CCCD"], show_ppg))
 
 
 if __name__ == "__main__":

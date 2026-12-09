@@ -55,8 +55,33 @@ int lr_text_width(const char *s) {
     return n;
 }
 
+void lr_draw_frame(const uint8_t *p, int bits) {
+    if (bits == 1) {
+        lr_bitmap(p, LR_W);
+        return;
+    }
+    uint8_t *s = lr_screen();
+    for (int i = 0; i < LR_W * LR_H; i++)
+        s[i] = (uint8_t)(p[i >> 1] >> ((i & 1) * 4) & 15u);
+}
+
+uint8_t *lr_anim_state(void);                /* in the patch: [0] frame index, [1] frames left */
+
+void lr_anim(const uint8_t *data, const uint8_t *delay, int frames, int bits) {
+    uint8_t *st = lr_anim_state();
+    if (st[1]) {
+        st[1]--;
+        return;
+    }
+    if (st[0] >= frames)
+        st[0] = 0;
+    lr_draw_frame(data + st[0] * (bits == 1 ? LR_W : 88), bits);
+    st[1] = (uint8_t)(delay[st[0]] - 1u);
+    st[0]++;
+}
+
 void lr_bitmap(const uint8_t *cols, int n) {
     for (int x = 0; x < n && x < LR_W; x++)
         put_col(x, cols[x]);
 }
-/* lr_frame, lr_vars, lr_screen, lr_ink_ptr, lr_button, lr_battery_mv: in patch/sr16_patch255.c */
+/* lr_frame, lr_vars, lr_screen, lr_ink_ptr, lr_anim_state, lr_button, lr_battery_mv: in the patch */
