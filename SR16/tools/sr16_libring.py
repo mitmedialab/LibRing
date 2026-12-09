@@ -11,6 +11,8 @@ Handles come from patch/build/*.json (written by build.py), defaults below.
   python3 sr16_libring.py battery ADDR            # LibRing battery characteristic
   python3 sr16_libring.py acc     ADDR [SECONDS]  # stage >= 2: accelerometer stream, rate
   python3 sr16_libring.py ppg     ADDR [SECONDS]  # stage 3: PPG packets
+  python3 sr16_libring.py both    ADDR [SECONDS]  # stage 3: accel + PPG together (rates, longest gaps)
+  python3 sr16_libring.py time    ADDR            # set the ring clock to the PC's local time
 
 Diagnostics (Control Point): write [A0, op, arg], then read 8 bytes [A0, op, ...]:
   A0 00 n  ping: 'S' '6' n^0x5A n+0x11 HX3918-ID accel-state[1]
@@ -107,8 +109,41 @@ class Link:
     async def write(self, h, b):
         await self._cmd(f"r {h:x} {b.hex()}", 0x13)
 
+    async def write_cmd(self, h, b):
+        """ATT write command (no response)."""
+        self.p.stdin.write(f"w {h:x} {b.hex()}\n".encode())
+        await self.p.stdin.drain()
+
     async def read(self, h):
         return await self._cmd(f"R {h:x}", 0x0B)
+
+
+RW_WRITE = 0x3E     # stock RWfit service 0xA00A, write characteristic 0xB002 (kept by the patch)
+
+
+def rw_frame(payload, flag=1):
+    """Stock RWfit frame: AB flag len(2) crc(2) payload; CRC-16/ARC over the payload, big-endian."""
+    c = 0
+    for b in payload:
+        c ^= b
+        for _ in range(8):
+            c = (c >> 1) ^ 0xA001 if c & 1 else c >> 1
+    return bytes([0xAB, flag, len(payload) >> 8, len(payload) & 255, c >> 8, c & 255]) + payload
+
+
+async def set_time(L, t=None):
+    """Stock RWfit command 02 01 00: YY MM DD hh mm ss (local time, YY = year - 2000)."""
+    n = t or time.localtime()
+    await L.write_cmd(RW_WRITE, rw_frame(bytes([2, 1, 0, n.tm_year - 2000, n.tm_mon, n.tm_mday,
+                                                 n.tm_hour, n.tm_min, n.tm_sec])))
+
+
+async def cmd_time(addr):
+    async with Link(addr) as L:
+        await set_time(L)
+        await asyncio.sleep(0.5)
+        await diag(L, 0, 0x37)      # a round trip: the write command went out
+        print("time set to", time.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 async def diag(L, op, arg):
@@ -188,6 +223,39 @@ async def stream(addr, secs, h_val, h_cccd, show):
         print(f"{n} notifications in {dt:.1f} s ({n / dt if dt else 0:.1f} /s)")
 
 
+async def stream_both(addr, secs):
+    names = {H["ACC"]: "acc", H["PPG"]: "ppg"}
+    times = {h: [] for h in names}
+    async with Link(addr) as L:
+        for h in (H["ACC_CCCD"], H["PPG_CCCD"]):
+            await L.write(h, b"\x01\x00")
+        t0 = time.monotonic()
+        try:
+            while time.monotonic() - t0 < secs:
+                try:
+                    item = await asyncio.wait_for(L.notes.get(), 1.0)
+                except asyncio.TimeoutError:
+                    continue
+                if item is None:
+                    print("link closed")
+                    break
+                if item[1] in times:
+                    times[item[1]].append(item[0])
+        finally:
+            for h in (H["ACC_CCCD"], H["PPG_CCCD"]):
+                try:
+                    await L.write(h, b"\x00\x00")
+                except Exception:
+                    pass
+    for h, ts in times.items():
+        if len(ts) < 2:
+            print(f"{names[h]}: {len(ts)} notifications")
+            continue
+        gaps = sorted(b - a for a, b in zip(ts, ts[1:]))
+        print(f"{names[h]}: {len(ts)} in {ts[-1] - ts[0]:.1f} s = {(len(ts) - 1) / (ts[-1] - ts[0]):.1f} /s, "
+              f"gaps median {gaps[len(gaps) // 2] * 1000:.0f} ms, max {gaps[-1] * 1000:.0f} ms")
+
+
 def show_acc(d):
     x, y, z = struct.unpack(">hhh", d[:6])
     return f"acc x {x:6} y {y:6} z {z:6}  range {d[6]} rssi {d[7]}"
@@ -207,7 +275,7 @@ def show_ppg(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg"])
+    ap.add_argument("cmd", choices=["diag", "gatt", "battery", "acc", "ppg", "both", "time"])
     ap.add_argument("addr")
     ap.add_argument("seconds", nargs="?", type=float, default=10)
     a = ap.parse_args()
@@ -218,6 +286,10 @@ def main():
         asyncio.run(cmd_gatt(a.addr))
     elif a.cmd == "battery":
         asyncio.run(cmd_battery(a.addr))
+    elif a.cmd == "both":
+        asyncio.run(stream_both(a.addr, a.seconds))
+    elif a.cmd == "time":
+        asyncio.run(cmd_time(a.addr))
     elif a.cmd == "acc":
         asyncio.run(stream(a.addr, a.seconds, H["ACC"], H["ACC_CCCD"], show_acc))
     else:

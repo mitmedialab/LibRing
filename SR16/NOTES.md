@@ -162,8 +162,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - Live: 49-50 samples/s, gaps 10-30 ms; 90 s stable; user: gesture recognition "good enough",
   button seen in the app.
 - **Open:** 1 reboot in ~6 min of streaming (diag reads during the stream, not reproduced in 3 × 60 s).
-- Stage 3 (PPG) passed the gates at 44 B below the 0x2F000 limit; with the camera-test additions it is
-  **196 B over**: needs slimming before it can be flashed.
+- Stage 3 (PPG): see "Stage 3" below.
 - Next: stage 3 (PPG), SR16 in the apps (flasher skip, PPG settings).
 
 ## Camera tests + simulated touch (2026-12-08, live on the ring)
@@ -188,6 +187,22 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   then the full UI works on the charger: time, date, steps, STEP, battery, HR, SPO2.
   `A1 FF 00` or a disconnection = virtual plug-in: charge screen again, state back to 2.
   First try (hooking the 21 reads of 0x1000E110 instead) only made the charge screen time out.
-- **Open:** going to the SPO2 page in test mode dropped the BLE link (no reboot: ring clock kept
-  running; the accel stream was on). Check if the same happens off the charger / without the stream.
-- Ring clock not set (shows ~14:4x at 19:5x local time).
+- SPO2 page in test mode: the BLE link dropped **once** (no reboot: the ring clock kept running).
+  Not reproduced in 3 more runs (1 without, 2 with the accel stream). The stock SpO2 measurement
+  costs the accel stream 55-80 samples (~5-8 %) while it runs.
+- **Ring clock**: set with the stock RWfit command `02 01 00 YY MM DD hh mm ss` (AB frame, CRC-16/ARC)
+  written to handle 0x3E (kept by the patch): `tools/sr16_libring.py time ADDR`; ringcam.py does it
+  at each test. The clock survives OTA reboots.
+
+## Stage 3: PPG (2026-12-08, LIVE, ring left on it)
+- Too big for the old 0x2F000 limit (0x2F0C8). That limit was our own margin: the live flash map is
+  settings 0x1000, bank A 0x1E000, bank B 0x4F000 (0x31000 each, B ends at 512 KB).
+- Friend's layout (live on 30330200 / 2.5.9): boot, advertising, GATT, diagnostics, FF01 OTA recovery
+  below 0x2F000; on-demand sensor code (plain .text) may run into sector 47, up to 0x30000.
+  build.py checks both limits (always-on part ends 0x2E76C); verify.py gate "sector47": no instruction
+  at >= 0x2F000 runs in the boot/adv, hooks, button, GATT and OTA gates (mutation-checked).
+- Flash with `sy01_ota.py ... --max-size 0x30000` (its default stays 0x2F000).
+- Live, on the charger, no finger: PPG 9.8 packets/s (4-6 samples, 25 Hz); accel + PPG for 60 s:
+  accel 49.5/s (max gap 45 ms), PPG 9.6/s (max gap 120 ms). Simulated touch, charger test mode,
+  stock HR + SPO2 pages all OK on stage 3; PPG still streams after the stock SpO2 measurement.
+- Next: SR16 in the web apps (flasher skip, PPG settings), PPG with a finger.

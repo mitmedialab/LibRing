@@ -19,7 +19,8 @@ The phone screen turns on during a recording (kept on while on USB), then goes b
 ```
 
 - Videos and `.json` results go to `SR16/recordings/` (git-ignored).
-- `test` opens the camera app, connects, starts the video, runs the script, stops the video, then analyzes it.
+- `test` opens the camera app, connects, sets the ring clock (stock RWfit command), starts the video, runs the script,
+  stops the video, then analyzes it. `sr16_libring.py time ADDR` sets the clock alone.
 - `--roi x,y,w,h`: the display box in the 2280x1080 screen video. Default: ring on the charger (2026-12-08 setup).
   Check it with `snap` when the phone or the ring moves.
 

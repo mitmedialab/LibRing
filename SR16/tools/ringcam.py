@@ -245,6 +245,7 @@ async def test(addr, script, out):
     S.load_handles()
     camera_on()                              # before connecting: the camera app needs ~3 s
     async with S.Link(addr) as L:            # connect first: the video starts with the ring connected
+        await S.set_time(L)                  # ring clock = PC local time (it shows on the screen)
         p, t0 = start_recording(3 * script_seconds(script) + 30, fresh=False)   # upper bound: stopped at the end
         log = []
         try:
