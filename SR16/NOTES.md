@@ -372,3 +372,21 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   124..172 both; 0x40020025 = 12 / 15 / 10 per connection (hop increment, 5..16); 0x40020020 counts.
 - Left: the 0x40020080 block word by word, the indirect radio registers, or the scan-report code
   of the BLE lib in the stock image (writes gap_scan_report_evt.rssi) to see where it reads it.
+
+## RSSI register found, and the ring locked out of BLE (2026-12-09 night)
+
+- **Desk study**: ROM 0x1E8A builds the BLE lib's scan report and stores the value of ROM getter
+  **0x5748 = modem register 0x40030026** at offset 40 = `gap_scan_report_evt_t.rssi`. So the RSSI
+  register is 0x40030026 (raw format unknown). The ROM and the stock RX event handler 0x10009454
+  read it right after a packet; read later over BLE it holds ~idle values (55, 119/117: no
+  near/far change).
+- Also found: ROM 0x61C4 = radio (indirect) register read (0x40000018 addr, 0x4000001C data),
+  0x61E4 = write; RX packet bytes come from LL+0xC4 (FIFO port: why reading 0x40020080-FF drops
+  the link); ROM 0x6222 = getter of LL+0x0F (unused by the stock code).
+- **Mistake**: to capture the value at RX time, the build replaced the pointer 0x5749 at
+  0x100095CC with a patch function. The stock code ALSO loads that literal at 0x100095C2 and adds
+  0xEE = **ROM 0x5836, the connection setup** (CONNECT_IND, when [0x2000296C] == 0; the flash copy
+  0x10008E5C otherwise). With the hook it jumps into patch_display code -> every connection fails
+  (the ring seems to reboot, advertising continues, version acd280d). OTA impossible: **SWD or
+  another recovery needed**. The hook is disabled in build.py (WORDS empty) with a warning.
+- Lesson: before replacing any literal, list every instruction that loads it (here 2 loads).

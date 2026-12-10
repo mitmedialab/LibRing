@@ -956,6 +956,26 @@ void patch_main_step(void) {
     sensor_step_active_main(st);
 }
 
+/* Link RSSI capture. The stock RX event handler 0x10009454 calls the ROM getter 0x5748 (modem
+ * register 0x40030026, the `rssi` of the BLE lib's scan reports, ROM 0x1E8A) through the pointer at
+ * 0x100095CC, right after a packet: the build points it here. Read later (e.g. from a BLE request)
+ * the register holds an idle value. RAM above the stock stack and the app state, never touched by
+ * the stock code: 0x20007FC0 u16 calls, +2 last value, +3 history index, +4..+35 last 32 values. */
+#define RSSI_CAP             ((volatile uint8_t *)0x20007FC0u)
+SEC46_USED uint32_t rssi_tap(void) {
+    uint32_t v = *(volatile uint8_t *)0x40030026u;
+    volatile uint8_t *c = RSSI_CAP;
+    uint32_t n = (uint32_t)c[0] | ((uint32_t)c[1] << 8);
+    n++;
+    c[0] = (uint8_t)n;
+    c[1] = (uint8_t)(n >> 8);
+    c[2] = (uint8_t)v;
+    uint32_t i = c[3] & 31u;
+    c[4u + i] = (uint8_t)v;
+    c[3] = (uint8_t)(i + 1u);
+    return v;
+}
+
 /* Bulk memory read (Control Point [A4, a, b], then a read): a = region << 5 | offset bits 13..9,
  * b = offset bits 8..1 ... in 64-byte units: offset = ((a & 0x1F) << 8 | b) << 6. Regions: 0 mask ROM
  * (0x0, 64 KB), 1 RAM (0x20000000, 32 KB), 2 flash as mapped (0x10000000, 512 KB), 3 peripherals

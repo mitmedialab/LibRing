@@ -106,6 +106,11 @@ HOOKS = {
     H_HX_BURST: (0x03756, "trampoline_hx_read_gate"),  # [0x15B9C] HX burst read
     H_HX_TICK: (0x186D0, "trampoline_hx_tick_gate"), # [0x1C14C] -> PPG mode dispatcher
 }
+# Function pointers replaced (offset -> (original word, patch symbol)): the stock code calls them with blx
+# NEVER a literal that the stock code also reuses: 0x095CC (0x5749, ROM RSSI getter) is ALSO loaded at
+# 0x100095C2 and + 0xEE = ROM 0x5836, the connection setup -> hooking it made every connection fail
+# (2026-12-09, ring locked out of BLE). A word hook needs every `ldr` of that literal checked first.
+WORDS: dict[int, tuple[int, str]] = {}
 # BLs replaced by NOPs (offset -> original target)
 NOPS = {
     0x13F32: 0x117E4,   # [0x13452] Apple (ANCS/AMS) discovery start after connection
@@ -456,6 +461,10 @@ def build(stock: bytes, stage: int = 3) -> tuple[bytes, dict, dict[str, int]]:
         if img[off : off + 4] != exp:
             raise RuntimeError(f"hook {sym} @ {off:#x}: {img[off:off+4].hex()} != {exp.hex()}")
         img[off : off + 4] = enc_bl(off, syms[sym] - BASE)
+    for off, (orig, sym) in WORDS.items():
+        if struct.unpack_from("<I", img, off)[0] != orig:
+            raise RuntimeError(f"word {sym} @ {off:#x}: {img[off:off+4].hex()} != {orig:#010x}")
+        struct.pack_into("<I", img, off, syms[sym] | 1)
     for off, orig in NOPS.items():
         if img[off : off + 4] != enc_bl(off, orig):
             raise RuntimeError(f"NOP site {off:#x}: unexpected bytes {img[off:off+4].hex()}")

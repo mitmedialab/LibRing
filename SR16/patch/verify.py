@@ -404,7 +404,7 @@ def gate_static(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:
     allowed = [(B.GATT_START, B.GATT_END), (B.IMM_SVC, B.IMM_SVC + 1), (B.IMM_CHR, B.IMM_CHR + 1),
                (B.IMM_VAL, B.IMM_VAL + 1)]
     hooks = B.hooks_for(STAGE)
-    allowed += [(o, o + 4) for o in hooks] + [(o, o + 4) for o in B.NOPS]
+    allowed += [(o, o + 4) for o in hooks] + [(o, o + 4) for o in B.NOPS] + [(o, o + 4) for o in B.WORDS]
     diffs = [i for i in range(len(stock)) if img[i] != stock[i]]
     stray = [hex(i) for i in diffs if not any(lo <= i < hi for lo, hi in allowed)]
     check(not stray, f"unexpected changes at {stray[:8]}")
@@ -412,6 +412,8 @@ def gate_static(stock: bytes, img: bytes, syms: dict[str, int]) -> dict:
         check(B.dec_bl(img, off) == syms[sym] - BASE, f"hook {off:#x} does not call {sym}")
     for off in B.NOPS:
         check(img[off : off + 4] == b"\x00\xbf\x00\xbf", f"NOP {off:#x}")
+    for off, (_orig, sym) in B.WORDS.items():
+        check(struct.unpack_from("<I", img, off)[0] == (syms[sym] | 1), f"word {off:#x} != {sym} | 1")
     # GATT immediates: still adds/subs r0,#imm8
     for off, op in ((B.IMM_SVC, 0x30), (B.IMM_INC, 0x38), (B.IMM_CHR, 0x30), (B.IMM_VAL, 0x30)):
         check(img[off + 1] == op, f"GATT immediate opcode @ {off:#x}")
@@ -681,6 +683,20 @@ def gate_hooks_abi(img: bytes) -> dict:
                     n += 1
             e.wr(STATE + ST["sim_touch"], b"\x00")
             sim["charger"] = 0
+    # RSSI tap (word hook, disabled: see build.WORDS): returns the modem register, logs it at 0x20007FC0
+    if 0x095CC in B.WORDS:
+      try:
+        e.mu.mem_map(0x40030000, 0x1000)
+      except Exception:
+        pass
+      fn = struct.unpack_from("<I", img, 0x095CC)[0]
+      e.wr(0x20007FC0, bytes(36))
+      for k, v in enumerate((0x77, 0x35, 0xC8)):
+        e.wr(0x40030026, bytes([v]))
+        r0 = e.call(fn & ~1, label="rssi tap")
+        check(r0 == v, f"rssi tap returned {r0:#x} != {v:#x}")
+      cap = e.rd(0x20007FC0, 7)
+      check(cap == bytes([3, 0, 0xC8, 3, 0x77, 0x35, 0xC8]), f"rssi capture {cap.hex()}")
     check(not e.sec47, f"hooks_abi ran code at >= 0x2F000 (sector 47): {[hex(a) for a in e.sec47]}")
     return {"site_runs": n}
 
