@@ -390,3 +390,18 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   (the ring seems to reboot, advertising continues, version acd280d). OTA impossible: **SWD or
   another recovery needed**. The hook is disabled in build.py (WORDS empty) with a warning.
 - Lesson: before replacing any literal, list every instruction that loads it (here 2 loads).
+
+### Recovery study: mask ROM boot (2026-12-09 night, desk only)
+
+- ROM reset 0x70DC -> SystemInit (16 MHz) -> 0xC0 (SP 0x20001B80, scatterload) -> **main 0x580**.
+  Fault vectors forward to the flash vector table; 0xD4 jumps to flash (SP 0x10000000, reset 0x10000004).
+- main: pin mux 0x65FA(1), UART0 init **115200** (baud index 8, ROM 0x63E0), then polls UART0 RX
+  (0x6488, 0x500100D0) **120000 times** (~0.1-0.2 s): byte **0x62 'b'** -> answer, enter the
+  **download mode 0x666** (then expects 'c' 0x63, then HCI-like packets: 0x7B8 builds 0x0E
+  Command Complete events). Otherwise boot record check (magic 0x093A, 0x200005ED) -> flash.
+- Boot pin mux (one byte per pad at 0x50001060; codes 3 RXD0, 4 TXD0, 5 RXD1, 6 TXD1): chip config
+  bit 7 set -> **UART0 RX pad 12, TX pad 14**, else **RX 15, TX 16**; UART1 RX 0 / TX 1.
+  On the SR16, pads 0, 1, 12, 14, 16 are **display LED lines** (re/display.md): inside the ring.
+- No software path found: the connect-path flag [0x2000296C] has no writer in the stock flash.
+  **Recovery = open the ring**: UART (3 wires + GND, 'b' at power-on, then the ROM download
+  protocol, still to decode) or SWD.
