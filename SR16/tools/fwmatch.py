@@ -9,7 +9,7 @@ between builds masked: BL offsets, LDR-literal / ADR offsets. Each address is lo
 window of the reference code over the target image (best score + gap to the second best).
 RAM / flash-data addresses are mapped through the literals that point at them: the LDR that loads
 the literal is located in the target, and its literal is read there (votes over every reference).
-Run with the sy01-patch conda env (numpy). Images: ../stock_fw, ../ref_fw (git-ignored).
+Run with the sy01-patch conda env (numpy). Images: ../stock_fw, ../../SY01/stock_fw (git-ignored).
 """
 import re, struct, sys
 from collections import Counter
@@ -20,11 +20,12 @@ BASE = 0x10000000
 HERE = Path(__file__).resolve().parent
 SR16 = HERE.parent
 IMG = {
-    "259": SR16 / "ref_fw/SY01_30330200_V2.5.9.bin",
-    "214": SR16 / "ref_fw/SY01_30330000_V2.1.4.bin",
+    "259": SR16.parent / "SY01/stock_fw/SY01_30330200_V2.5.9.bin",
+    "214": SR16.parent / "SY01/stock_fw/PR07V21_SY01_30330000_V2.1.4_HBAT_20250807.bin",
     "255": SR16 / "stock_fw/SR16_30380000_V2.5.5.bin",
 }
-PATCH_C = SR16.parent / "SY01/patch/sy01_patch214.c"
+PATCH_C = (SR16.parent / "SY01/patch/sy01_patch214.c",   # SY01 addresses (#define ... /* [2.5.9] */)
+           SR16.parent / "shared/pixart/patch/core.c")          # hook sites (HOOK_X 2.1.4 [2.5.9])
 
 
 class Image:
@@ -171,9 +172,9 @@ def map_data(ref, tgt, addr, span=0x300):
 
 
 def items_from_patch():
-    """(name, kind, a214, a259) from the [0x...] notes in SY01/patch/sy01_patch214.c."""
+    """(name, kind, a214, a259) from the [0x...] notes of the SY01 patch (SY01/patch + shared/pixart/patch/core.c)."""
     out = []
-    for line in PATCH_C.read_text().splitlines():
+    for line in "\n".join(p.read_text() for p in PATCH_C).splitlines():
         for m in re.finditer(r"(HOOK_\w+) (0x[0-9A-Fa-f]{8}) \[(0x[0-9A-Fa-f]{8})\]", line):
             out.append((m.group(1), "site", int(m.group(2), 16), int(m.group(3), 16)))
         m = re.match(r"#define (\w+)\s+\(\(.*?\)(0x[0-9A-Fa-f]{8})u\)\s*/\*\s*\[(0x[0-9A-Fa-f]{8})\]", line)

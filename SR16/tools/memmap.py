@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--app", help="app source (default app/main.c)")
     a = ap.parse_args()
     if a.app:
-        B.APP_MAIN = os.path.abspath(a.app)
+        B.patchlib.APP_MAIN = os.path.abspath(a.app)   # the builder reads it (shared/pixart/patch/patchlib.py)
     img, meta, syms = B.build(B.STOCK_PATH.read_bytes(), a.stage)
     stock = B.PATCH_OFF
     patch = len(img) - stock
