@@ -1,4 +1,4 @@
-/* main.c -- your ring app. Build + flash: cd app && make flash   (make flash GIF=my.gif)
+/* main.c -- your ring app. Build + flash: cd SR16 && make flash   (make flash GIF=my.gif)
  * With frames in anim.h (make GIF=...): plays the animation. Without: "LibRing" scrolls once,
  * then a grey ramp (levels 0..15) for 3 s, again and again. */
 #include "libring.h"

@@ -21,12 +21,12 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 ## 1. OTA: probably yes (same as SY01)
 - RWFit picks the OTA type from the services: `FF00` + `FF01` → PixArt ("PXI").
 - If the SR16 has `FF00`/`FF01` (CCCD 0x37 says yes), the SY01 flasher should work as is:
-  `../SY01/tools/sy01_ota.py` (raw ATT socket, FF01 `0x36`, no pairing, no signature,
+  `../shared/pixart/tools/ota.py` (raw ATT socket, FF01 `0x36`, no pairing, no signature,
   16-bit byte-sum checksum, dual bank A/B).
 - **To confirm (read-only, ring on the charger, phone BT off):**
-  1. `python3 ../SY01/tools/sy01_ota.py info 38:00:00:00:B7:A2` (raw ATT, FF01 handle 0x36)
+  1. `python3 ../shared/pixart/tools/ota.py info 38:00:00:00:B7:A2` (raw ATT, FF01 handle 0x36)
      → a `0E .. 23` reply = PixArt OTA receiver; gives version tag + sum16 of the running
-     image (writes no flash). (`sy01_ota.py services` uses bleak: sees 0 services here.)
+     image (writes no flash). (`ota.py services` uses bleak: sees 0 services here.)
   2. Read the full FIRMWARE_VERSION reply with a bigger MTU → exact model (8 chars).
   - The SR16 needed a bond for the A00A commands on 2026-12-01 (see memory/recording);
     FF01 on the SY01 needed none.
@@ -99,7 +99,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 ## Decompile test of 2.5.5 (2026-12-08): PASS
 - Full table: `re/address_map.md`. Tools: `tools/fwmatch.py` (validate / map), `thumbdis.py`,
   `callers.py`, `extra.py` (conda env `sy01-patch`, + numpy). No Ghidra needed so far.
-- Reference images in `ref_fw/` (git-ignored): SY01 30330200 **2.5.9** (from
+- Reference images in `../SY01/stock_fw/` (git-ignored): SY01 30330200 **2.5.9** (from
   `getOtaListByModel?model=30330200`, sum16 0x3BCF = friend's) + our SY01 2.1.4.
 - All 48 addresses of the SY01 LibRing patch found in 2.5.5 (42 cross-checked from two
   references, 5 conflicts settled by hand, 6 build-script items).
@@ -191,7 +191,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   Not reproduced in 3 more runs (1 without, 2 with the accel stream). The stock SpO2 measurement
   costs the accel stream 55-80 samples (~5-8 %) while it runs.
 - **Ring clock**: set with the stock RWfit command `02 01 00 YY MM DD hh mm ss` (AB frame, CRC-16/ARC)
-  written to handle 0x3E (kept by the patch): `tools/sr16_libring.py time ADDR`; ringcam.py does it
+  written to handle 0x3E (kept by the patch): `../shared/pixart/tools/libring.py time ADDR`; ringcam.py does it
   at each test. The clock survives OTA reboots.
 
 ## Stage 3: PPG (2026-12-08, LIVE, ring left on it)
@@ -201,7 +201,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   below 0x2F000; on-demand sensor code (plain .text) may run into sector 47, up to 0x30000.
   build.py checks both limits (always-on part ends 0x2E76C); verify.py gate "sector47": no instruction
   at >= 0x2F000 runs in the boot/adv, hooks, button, GATT and OTA gates (mutation-checked).
-- Flash with `sy01_ota.py ... --max-size 0x30000` (its default stays 0x2F000).
+- Flash with `ota.py ... --max-size 0x30000` (its default stays 0x2F000).
 - Live, on the charger, no finger: PPG 9.8 packets/s (4-6 samples, 25 Hz); accel + PPG for 60 s:
   accel 49.5/s (max gap 45 ms), PPG 9.6/s (max gap 120 ms). Simulated touch, charger test mode,
   stock HR + SPO2 pages all OK on stage 3; PPG still streams after the stock SpO2 measurement.
@@ -217,7 +217,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   UI back. Details: app/README.md.
 - 16 grey levels (per-dot on-time, own copy of led_on) + long press = stock UI back: live; levels
   not calibrated (the phone camera saturates).
-- `app/Makefile` + `tools/gif2ring.py`: `make flash GIF=x.gif` plays the GIF on the ring (live with
+- `Makefile` + `tools/gif2ring.py`: `make flash GIF=x.gif` plays the GIF on the ring (live with
   the wave example, standalone: the app now survives the BLE disconnect).
 
 ## Flash space outside the firmware (2026-12-08)
@@ -227,7 +227,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   bounded below bank A); read = 0x1001ECCC (ROM read 0x5359). The 20 erase sites cover stock
   sectors 1..17 and 20..25; **never erased: 0, 18, 19, 26, 27**. User-data writes go through other
   ROM calls (the only 0x53C1 flash_write call is the OTA one, 0x1001E050).
-- Live: new read-only diag `A0 18 n` (sector summary) + `tools/sr16_libring.py flashmap ADDR FILE`
+- Live: new read-only diag `A0 18 n` (sector summary) + `../shared/pixart/tools/libring.py flashmap ADDR FILE`
   (saves FILE.json, marks changed sectors on the next run). First map: recordings/flashmap_1.json.
   Stock sectors 0 and 18 hold 1 and 4 bytes (written once?); 19, 26, 27 are erased.
 - **Candidates for animations: 0x1C000..0x1DFFF (stock 26-27, 8 KB) and 0x15000 (stock 19, 4 KB)**:
@@ -253,7 +253,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - Fixed: battery "charging" flag read 0x200022E2 (= screen on) -> charge state 0x200022D4
   (live: 1 on the charger, 0 off it with the screen on).
 - Open: once, the first Chrome connection right after a flash streamed only 3/s (not reproduced in
-  3 runs); the accel packet's RSSI byte is 127 (unknown) on the SR16; `sr16_libring.py` sometimes
+  3 runs); the accel packet's RSSI byte is 127 (unknown) on the SR16; `libring.py` sometimes
   fails its first ATT read ("att:"), a retry works. Pre-existing: sleep-recognition page exception
   (`nav-classify` missing).
 
@@ -284,7 +284,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   but the update fails: "No Services matching UUID ff00". BlueZ connects, then the stock ring drops
   the link within ~3 s (it is a HID ring and asks for pairing); `bluetoothctl pair` ->
   AuthenticationFailed. The flasher now says so and points to `make flash` (nothing written).
-  Not tried: Android / macOS Chrome. Ring restored with `make flash` (sy01_ota.py path still fine
+  Not tried: Android / macOS Chrome. Ring restored with `make flash` (ota.py path still fine
   on a stock ring: 2.5.5 flashed and replaced again tonight).
 - **RSSI**: the stock image never reads RSSI (no HCI 0x1405, no strings). RAM 0x20000000-0x800
   dumped 5x over 20 min (connected, ring still): only 2 bytes change, none RSSI-like. The link
@@ -312,7 +312,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 - Today the stock ring looked silent for ~30 min to the laptop (bleak + bluetoothctl, after
   `bluetoothctl block`/unblock), while the user's phone saw it after a wake from screen off; a
   restart of the laptop's Bluetooth fixed the laptop side. Don't trust one scanner alone.
-- Flashing stock firmware loses the ring clock: run `sr16_libring.py time ADDR` after.
+- Flashing stock firmware loses the ring clock: run `libring.py time ADDR` after.
 - Retest (2026-12-09 ~16:00, laptop adapter power-cycled first): `bluetoothctl pair` **works**
   (last night's AuthenticationFailed = stuck adapter). Chrome for Linux still fails when paired:
   BlueZ connects, resolves services, the ring drops the link after ~5 s; same with
@@ -337,7 +337,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
   (sys_reset ends with a CPUID spin: with a plain `for(;;)` clang drops the code after the call,
   which broke the emulator stub.)
 - **Bulk read `[A4, a, b]`** + Control Point read: up to 128 B (MTU - 1) from ROM (a bits 6:5 = 0),
-  RAM (1) or mapped flash (2); offset = ((a & 0x1F) << 8 | b) << 6. `sr16_libring.py dump ADDR
+  RAM (1) or mapped flash (2); offset = ((a & 0x1F) << 8 | b) << 6. `libring.py dump ADDR
   START LEN FILE`: 32 KB of RAM in 168 s (was ~1 h with 6-B peeks).
 - The laptop adapter got stuck again after many connect/scan cycles: `bluetoothctl power off/on`.
 
@@ -345,7 +345,7 @@ First look 2026-12-08, **without the ring** (it was off): everything below comes
 
 - **Faster PixArt OTA**: data chunks as ATT write commands (no write response); the ring's
   checksum ack (17) after each PRN group still paces them (PRN 1, 100 B chunks: no overrun).
-  `sy01_ota.py --fast`: 97 s instead of 131 s (default in `make flash`). Web flasher
+  `ota.py --fast`: 97 s instead of 131 s (default in `make flash`). Web flasher
   (writeValueWithoutResponse for data): upload ~100 s instead of ~132 s, live on Chrome/Linux.
   Next lever: the connection interval during the update (not measurable without btmon/root).
 - **RSSI**: 5 full RAM dumps (32 KB each, bulk read, ring connected, laptop ~0.5 m): 1374

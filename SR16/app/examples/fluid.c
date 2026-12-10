@@ -2,7 +2,7 @@
  * kept apart (they slide off each other like water, not sand), drawn with grey levels over their
  * 4 nearest dots so they glide smoothly between dots; fast particles throw dim spray above the
  * surface. The SR08 idea (fluid_5x25.c) redone for the SR16's 25 x 7 grey screen.
- * Build + flash: cd app && make flash APP=examples/fluid.c
+ * Build + flash: cd SR16 && make flash APP=app/examples/fluid.c
  *
  * Units: positions in 1/256 dot (Q8), velocities in 1/64 dot per frame (Q6), ~27 frames/s.
  * 1 g ~ 8192 raw. Axes (measured 2026-12-08, mirrored screen): ring X runs along the finger

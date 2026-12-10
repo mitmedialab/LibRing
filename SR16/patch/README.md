@@ -16,6 +16,10 @@ Port of `../../SY01/patch/` (SY01 2.1.4) to the SR16 stock image `30380000 2.5.5
 ~/miniconda/envs/sy01-patch/bin/python build.py --stage 1   # -> build/sr16_libring_255_s1.bin
 ```
 
+The code shared with the SY01 is in `../../shared/pixart/` (`patch/core.c`, `patchlib.py`, `emu.py`); here
+only the SR16 configuration (`sr16_patch255.c`: addresses, features and the stage 4 app;
+`build.py`; `verify.py` + the display and button gates). `make` in `SR16/` builds stage 4.
+
 Stage 1 (2026-12-08): all Unicorn gates PASS (static, gatt, boot_adv, hooks_abi, acc, ppg,
 gatt_rw, ota_path, mutations). Image ends 0x2ED90 (624 B below 0x2F000).
 
@@ -35,7 +39,7 @@ data only, no 128-bit UUID. 29 B broke the button (fixed 2026-12-08, user-tested
 
 Size limits: always-on code + constants below **0x2F000**, the whole image up to **0x30000** (friend's
 layout; banks are 0x31000 apart). verify.py gate `sector47` checks that nothing at >= 0x2F000 runs on the
-always-on paths. Flash stage 3 with `../../SY01/tools/sy01_ota.py flash ... --ver 2.5.5 --max-size 0x30000`.
+always-on paths. Flash stage 3 with `../../shared/pixart/tools/ota.py flash ... --ver 2.5.5 --max-size 0x30000`.
 
 Camera tests: `../tools/README_ringcam.md`.
 
@@ -45,10 +49,10 @@ Debug variants (output name gets a suffix): `--skip-hook adv` (stock advertising
 ## Flash and test (ask first: a crashing image needs SWD)
 
 ```sh
-cd ../../SY01/tools
-python3 sy01_ota.py info 38:00:00:00:B7:A2                           # read-only
-python3 sy01_ota.py flash ../../SR16/stock_fw/SR16_30380000_V2.5.5.bin 38:00:00:00:B7:A2 --yes --ver 2.5.5
-python3 sy01_ota.py flash ../../SR16/patch/build/sr16_libring_255_s1.bin 38:00:00:00:B7:A2 --yes --ver 2.5.5
-python3 ../../SR16/tools/sr16_libring.py diag 38:00:00:00:B7:A2
-python3 ../../SR16/tools/sr16_libring.py battery 38:00:00:00:B7:A2
+cd ..                             # SR16/ (RING=38:00:00:00:B7:A2 by default)
+make info                         # read-only: OTA boot record
+make flash-stock                  # back to the vendor firmware
+make flash STAGE=1                # build + verify + flash a stage (4 also starts the app)
+make diag                         # LibRing diagnostics (../shared/pixart/tools/libring.py)
+make battery
 ```

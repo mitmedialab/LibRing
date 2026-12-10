@@ -8,7 +8,7 @@ Open firmware and web apps for an affordable smart ring (SR08, down to $10 USD o
 
 With this firmware, the ring streams its sensors over Bluetooth Low Energy (BLE) to web apps, which run in Chrome or Edge with no installation.
 
-![Gesture Recognition Demo](./docs/demo/gesture-demo-simple.gif)
+![Gesture Recognition Demo](./shared/docs/demo/gesture-demo-simple.gif)
 
 ## Live demos
 
@@ -29,7 +29,7 @@ With this firmware, the ring streams its sensors over Bluetooth Low Energy (BLE)
 
 Open the **[Firmware Updater](https://mitmedialab.github.io/LibRing/flasher/)** in Chrome or Edge (computer or Android; Bluefy on iPhone), press **+ Add rings**, pick the rings, then **Update all**. It uses the latest release (older ones or your own `.bin` can be chosen too), updates the rings one at a time, and picks the right binary for stock rings by itself.
 
-**SR16 rings** already running LibRing (`LibRing_SR16_XXX`) are updated the same way (PixArt OTA, ~2.5 min, image `LibRing_xxxxxxx_SR16.bin`). On Chrome for Linux, update an SR16 right after loading the page: only the page's first connection to a ring gets the replies the update needs. A stock SR16 needs the first install from a computer (`SR16/`, `SY01/tools/sy01_ota.py`).
+**SR16 rings** already running LibRing (`LibRing_SR16_XXX`) are updated the same way (PixArt OTA, ~2.5 min, image `LibRing_xxxxxxx_SR16.bin`). On Chrome for Linux, update an SR16 right after loading the page: only the page's first connection to a ring gets the replies the update needs. A stock SR16 needs the first install from a computer (`cd SR16 && make flash`, see `SR16/Makefile`).
 
 ## Install the firmware (from a phone, with the SUOTA app)
 
@@ -39,7 +39,7 @@ Open the **[Firmware Updater](https://mitmedialab.github.io/LibRing/flasher/)** 
 
    Not sure? Try `0x4C` first: a stock ring rejects the wrong one ("invalid image header") without harm, then use the other. Rings already running LibRing accept both.
 2. Install the Renesas [SUOTA app](https://play.google.com/store/apps/details?id=com.dialog.suota), close the ring's vendor app, and select the ring (`SR08` for a stock ring, `LibRing_SR08_XXX` after the first update).
-3. Choose the downloaded `.bin`, discard the 1st error/warning, and the **default settings are normally OK** ([screenshot](./docs/OTA_Settings_for_apk.jpg)): block size `240`, image bank `OLDEST`, memory type `SPI`, MISO `P0_5`, MOSI `P0_6`, CS `P0_3`, SCK `P0_0`.
+3. Choose the downloaded `.bin`, discard the 1st error/warning, and the **default settings are normally OK** ([screenshot](./SR08/docs/OTA_Settings_for_apk.jpg)): block size `240`, image bank `OLDEST`, memory type `SPI`, MISO `P0_5`, MOSI `P0_6`, CS `P0_3`, SCK `P0_0`.
 4. Tap **Send to device** (~1 min): the ring restarts as `LibRing_SR08_XXX`, ready for the demos.
 
 To build the firmware yourself or flash many rings from a computer, see [Firmware](#firmware-custom-flashed-over-the-air).
@@ -54,11 +54,11 @@ To build the firmware yourself or flash many rings from a computer, see [Firmwar
 
 ## Web apps (development)
 
-The apps are in `apps/`. Web Bluetooth needs Chrome or Edge (desktop or Android) and a secure origin (`https://` or `localhost`).
+The apps are in `shared/apps/`. Web Bluetooth needs Chrome or Edge (desktop or Android) and a secure origin (`https://` or `localhost`).
 
-- Plain HTML apps (`ppg`, `rppg`, `camera`, `perlin`, `homepage`): serve the `apps/` folder, e.g. `cd apps && python3 -m http.server 8000`, then open http://localhost:8000/ppg/.
+- Plain HTML apps (`ppg`, `rppg`, `camera`, `perlin`, `homepage`): serve the `shared/apps/` folder, e.g. `cd apps && python3 -m http.server 8000`, then open http://localhost:8000/ppg/.
 - Vite apps (`gesture-recognition`, `music-app`, `sleep-recognition`): `npm install`, then `npm run dev` in the app's folder (it prints the URL, e.g. http://localhost:3000/LibRing/gesture-recognition/).
-- Shared code: `apps/shared/plot.js` (the line charts of all the apps).
+- Shared code: `shared/apps/shared/plot.js` (the line charts of all the apps).
 
 The GitHub Pages site is built and deployed by `.github/workflows/deploy.yml` on each push to `main`.
 
@@ -75,9 +75,22 @@ Custom service `00112233-4455-6677-8899-aabbccddeeff`, characteristics:
 
 Subscribing to a characteristic starts its sensor; unsubscribing or disconnecting stops it. Python examples (with `bleak`): `Eclipse/ppg_stream.py`, `Eclipse/ppg_ctl.py`.
 
+## Repository layout
+
+| Folder | What |
+|---|---|
+| `Makefile` | one entry point: `make sr08 flash`, `make sr16 flash`, `make sy01 diag`, `make all`, `make scan` (`make` lists them) |
+| `SR08/` | SR08 rings (Dialog DA14585, LED display): our own firmware (`firmware/`, Dialog SDK 6), docs and datasheets (`docs/`) |
+| `SR16/` | SR16 rings (PixArt PAR2860, 5x7 LED display): patch of the stock firmware (`patch/`), ring apps (`app/`), notes and tools |
+| `SY01/` | SY01 rings (PixArt PAR2860, display close to the SR08's): patch of the stock firmware, notes |
+| `shared/` | what several rings use: |
+| `shared/apps/` | web apps (all rings) and the web flasher |
+| `shared/pixart/` | SR16 + SY01 (same chip): patch core (`patch/core.c`), builder and emulator checks (`patch/patchlib.py`, `patch/emu.py`), BLE tools (`tools/ota.py`, `tools/libring.py`), make rules (`pixart.mk`) |
+| `shared/docs/` | demo media |
+
 ## Firmware (custom, flashed over the air)
 
-Sources: `Firmware_src/projects/target_apps/ble_examples/prox_reporter/` (Dialog SDK 6, DA14585). Releases with a ready-to-flash binary: [releases page](https://github.com/mitmedialab/LibRing/releases).
+Sources: `SR08/firmware/projects/target_apps/ble_examples/prox_reporter/` (Dialog SDK 6, DA14585). Releases with a ready-to-flash binary: [releases page](https://github.com/mitmedialab/LibRing/releases).
 
 ### Identify the ring variant
 
@@ -95,7 +108,7 @@ Both variants use the same DA14585 MCU and pinout, so the MCU marking can't tell
 Requires `arm-none-eabi-gcc` (the Makefile defaults to `/opt/arm-none-eabi/bin/`, override with `make CROSS_PREFIX=`).
 
 ```sh
-cd Firmware_src/projects/target_apps/ble_examples/prox_reporter
+cd SR08/firmware/projects/target_apps/ble_examples/prox_reporter   # or from the top: make sr08 ...
 make                  # or: make PRODUCT_ID=17
 ```
 
@@ -117,7 +130,7 @@ make flash_all FLASH_ARGS="--min-rssi -60"      # only the rings close to the co
 - macOS hides BLE addresses (rings show as UUIDs), so a ring's address can't be kept: it gets one derived from its flash chip (`48:23:35:XX:YY:ZZ`), as with a plain `output.bin` in the Android app. Rings already on that address (most rings running this firmware) keep it and their name. To flash a release binary without building: `python3 Eclipse/suota_flash.py LibRing_xxxxxxx_0x4C_2026_rings.bin --ring LibRing_C7`.
 - More options (`--name`, `--product-id`, `--raw`, `--retries`, `--chunk`...): `python3 Eclipse/suota_flash.py --help`.
 
-Or upload with the Dialog [SUOTA app](https://play.google.com/store/apps/details?id=com.dialog.suota), using the settings in `docs/OTA_Settings_for_apk.jpg`. To keep each ring's BLE address, upload its own image, made by `make images` (rings in range) or `make images FLASH_ARGS="--set-address AA:BB:..."`: `output_<ADDRESS>.bin`. With a plain `output.bin`, the firmware gives each ring an address made from the unique ID of its SPI flash chip (`48:23:35:XX:YY:ZZ`); if the flash chip has none, the ring keeps the shared default address `48:23:35:F4:00:10` and gets a random name at each boot.
+Or upload with the Dialog [SUOTA app](https://play.google.com/store/apps/details?id=com.dialog.suota), using the settings in `SR08/docs/OTA_Settings_for_apk.jpg`. To keep each ring's BLE address, upload its own image, made by `make images` (rings in range) or `make images FLASH_ARGS="--set-address AA:BB:..."`: `output_<ADDRESS>.bin`. With a plain `output.bin`, the firmware gives each ring an address made from the unique ID of its SPI flash chip (`48:23:35:XX:YY:ZZ`); if the flash chip has none, the ring keeps the shared default address `48:23:35:F4:00:10` and gets a random name at each boot.
 
 Other keeprapid ring/band models use other product IDs, mostly on a different MCU (DA14531/DA14535). Before flashing a ring with an unknown ID, check that its MCU is a DA14585.
 
@@ -135,7 +148,7 @@ Other keeprapid ring/band models use other product IDs, mostly on a different MC
 
 ## Hardware notes
 
-- Pinout: `docs/Pinout_SR08_by_ATC1441.txt` (with the LED matrix layout and the indicators).
+- Pinout: `SR08/docs/Pinout_SR08_by_ATC1441.txt` (with the LED matrix layout and the indicators).
 - PPG sensor: TYHX HX3918 (chip ID `0x27`, I2C `0x44`, shared bus with the accelerometer). The LEDs are driven by the sensor: green on phase 2 for the heart rate; red (phase 1) and IR (phase 3) in SpO2 mode.
 - SpO2 is experimental and not calibrated: most of the red/IR light reaches the sensor inside the ring without going through the finger, the web app measures this leak once per ring (ring off the finger, in the dark). It is not a medical measurement.
 - Temperature: none of the chips has a usable temperature sensor (the DA14585's ADC has no temperature channel; the SC7A20 accelerometer, WHO_AM_I `0x11`, doesn't implement the LIS2DH one). The firmware uses the microcontroller's RC16M oscillator instead, counted against the crystal every second (the radio's own temperature proxy): fewer counts when warmer, 5 to 8 counts per °C depending on the ring (4 rings measured), with very different counts from one ring to another, so each ring needs its own references, ideally 2 (the web app keeps them; 4 rings come calibrated). It measures the ring itself, not the skin.

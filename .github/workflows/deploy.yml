@@ -33,33 +33,33 @@ jobs:
             # Build app1
             #
             - name: Install dependencies (gesture-recognition
-              working-directory: apps/gesture-recognition
+              working-directory: shared/apps/gesture-recognition
               run: npm install
 
             - name: Build gesture-recognition
-              working-directory: apps/gesture-recognition
+              working-directory: shared/apps/gesture-recognition
               run: npm run build
 
             #
             # Build app2
             #
             - name: Install dependencies (sleep-recognition)
-              working-directory: apps/sleep-recognition
+              working-directory: shared/apps/sleep-recognition
               run: npm install
 
             - name: Build sleep-recognition
-              working-directory: apps/sleep-recognition
+              working-directory: shared/apps/sleep-recognition
               run: npm run build
 
             #
             # Build app3
             #
             - name: Install dependencies (music-app)
-              working-directory: apps/music-app
+              working-directory: shared/apps/music-app
               run: npm install
 
             - name: Build music-app
-              working-directory: apps/music-app
+              working-directory: shared/apps/music-app
               run: npm run build
 
             #
@@ -81,17 +81,17 @@ jobs:
 
             - name: Copy build outputs
               run: |
-                  cp -r apps/homepage/* deploy/
-                  cp -r apps/gesture-recognition/dist/* deploy/gesture-recognition/
-                  cp -r apps/sleep-recognition/dist/* deploy/sleep-recognition/
-                  cp -r apps/music-app/dist/* deploy/music-app/
-                  cp -r apps/perlin/* deploy/perlin/
-                  cp -r apps/camera/* deploy/camera/
-                  cp -r apps/ppg/* deploy/ppg/
-                  cp -r apps/rppg/* deploy/rppg/
-                  cp -r apps/multi-ring/* deploy/multi-ring/
-                  cp apps/flasher/index.html deploy/flasher/
-                  cp -r apps/shared/* deploy/shared/
+                  cp -r shared/apps/homepage/* deploy/
+                  cp -r shared/apps/gesture-recognition/dist/* deploy/gesture-recognition/
+                  cp -r shared/apps/sleep-recognition/dist/* deploy/sleep-recognition/
+                  cp -r shared/apps/music-app/dist/* deploy/music-app/
+                  cp -r shared/apps/perlin/* deploy/perlin/
+                  cp -r shared/apps/camera/* deploy/camera/
+                  cp -r shared/apps/ppg/* deploy/ppg/
+                  cp -r shared/apps/rppg/* deploy/rppg/
+                  cp -r shared/apps/multi-ring/* deploy/multi-ring/
+                  cp shared/apps/flasher/index.html deploy/flasher/
+                  cp -r shared/apps/shared/* deploy/shared/
 
             # The release binaries, for the flasher app (GitHub's downloads can't be
             # fetched by a web page: no CORS header)
@@ -99,7 +99,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   REPO: ${{ github.repository }}
-              run: sh apps/flasher/fetch-firmware.sh deploy/flasher/firmware
+              run: sh shared/apps/flasher/fetch-firmware.sh deploy/flasher/firmware
 
             #
             # Deploy to gh-pages branch

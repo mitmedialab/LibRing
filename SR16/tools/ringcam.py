@@ -33,8 +33,8 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import sr16_libring as S  # noqa: E402  (BLE link through ../../SY01/tools/att)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shared", "pixart", "tools"))
+import libring as S  # noqa: E402  (BLE link through shared/pixart/tools/att; model SR16 by default)
 
 DEFAULT_ROI = (860, 555, 380, 120)   # x, y, w, h of the ring display in the 2280x1080 screen video (on the charger)
 OUT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "recordings"))

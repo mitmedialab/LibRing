@@ -31,17 +31,20 @@ conda create -n sy01-patch -c conda-forge clang=21 python=3.12 pip   # once
 ~/miniconda/envs/sy01-patch/bin/python build.py --stage 1   # -> build/sy01_libring_214_s1.bin
 ```
 
+The code is shared with the SR16 (`../../shared/pixart/`): here only the SY01 configuration
+(`sy01_patch214.c`: addresses + features, `build.py`, `verify.py`). `make` in `SY01/` builds stage 3.
+
 `build.py` writes the image only if every `verify.py` gate passes (Unicorn runs the real
 patched image: GATT parse, boot/advertising, hook ABI, streams, OTA path, mutation test).
 
 ## Flash and test (ask first: a crashing image needs SWD)
 
 ```sh
-cd ../tools
-python3 sy01_ota.py flash ../patch/build/sy01_libring_214_s1.bin ADDR --yes --ver 2.1.4
-python3 sy01_libring.py diag ADDR      # ping + flash map (bank addresses)
-python3 sy01_libring.py battery ADDR
-python3 sy01_ota.py flash ../stock_fw/PR07V21_SY01_30330000_V2.1.4_HBAT_20250807.bin ADDR --yes --ver 2.1.4
+cd ..                             # SY01/ (RING=30:33:00:00:20:F3 by default, make ... RING=ADDR)
+make flash STAGE=1                # build + verify + flash
+make diag                         # ping + flash map (bank addresses) (../shared/pixart/tools/libring.py)
+make battery
+make flash-stock                  # back to the vendor firmware
 ```
 
 Always test the way back to stock right after a new stage.

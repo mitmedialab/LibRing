@@ -100,14 +100,14 @@ Flow:
 - `re/sensors_timers.md`: I2C buses, SC7A20H, HX3918, soft timers, main loop, watchdog, battery.
 - `re/ble_gatt.md`: GATT tables + recipe to add a service, notify API, write dispatch, advertising, pairing.
 - Tools: Ghidra 12.2 headless + portable JDK 25 in the session scratchpad (re-download if gone);
-  `tools/sy01_ota.py` (check / scan / services / info / flash).
+  `../shared/pixart/tools/ota.py` (check / scan / services / info / flash).
 
 ## Live tests (2026-12-04)
 - Linux: BlueZ/bleak connects but finds 0 services, then the ring drops the link at ~2 s
   (right after connect the ring probes the central for ANCS with Find By Type Value, 5 times).
-  Fix: raw ATT socket `tools/att` (from the SR16 att.c, + "R handle" read and "M mtu");
+  Fix: raw ATT socket `../shared/pixart/tools/att` (from the SR16 att.c, + "R handle" read and "M mtu");
   fixed handles: FF01 0x36 / CCCD 0x37, B002 0x3E, B003 0x40 / CCCD 0x41. No pairing needed.
-- `sy01_ota.py info`: before 2.1.1 sum16 0x34AE, tag bytes 02 3E 02 3F 02 (garbage: RWFit sends a 7-byte UPGRADE).
+- `ota.py info`: before 2.1.1 sum16 0x34AE, tag bytes 02 3E 02 3F 02 (garbage: RWFit sends a 7-byte UPGRADE).
 - **Round trip OK**: 2.1.1 → stock 2.1.4 (147 s, MTU 185 → chunk 100, PRN 1), then 2.1.4 → 2.1.4 again (156 s).
   After each: tag "2.1.4", sum16 0x8E8E; RWFit FIRMWARE_VERSION (516) reply `02 01 04 | 0030 0040 | "30330000"`.
 - UPGRADE must be 17 bytes: `18 size:u32 sum16 version[10]` (5 non-NUL chars + 5 NUL), from the friend's pxi_flash.py.
@@ -142,7 +142,7 @@ Flow:
     0.1 % from 16 (sweep: 16 us pulses cur 16 -> 79k, noise 65; 32 us cur 16 -> 161k, noise 114;
     64 us cur 2 -> 32k, noise 4500). 64 us saturates from current ~14. No even/odd alternation
     (that was the noise). Stock HX3918 setup read back: 0x16 0f, 0x17 ff, 0x1c-1f 40 20 40 20, 0x3d 83.
-  - apps/ppg: on `LibRing_SY01*` manual current 16 + 32 us pulses, and the app's own heart rate
+  - shared/apps/ppg: on `LibRing_SY01*` manual current 16 + 32 us pulses, and the app's own heart rate
     (the patch has no on-ring HR/AGC). Laptop Chrome 60-68 bpm, Android Chrome 63-71 bpm.
   - Android Chrome 158 (Note10+): accel 50.2/s + PPG 48.8 samples/s together (7.5-10 ms accepted).
     The phone had the ring **bonded as HID ("SY01 (Hogp)")** from stock/RWFit: it auto-connected
