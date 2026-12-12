@@ -260,14 +260,16 @@ static int32_t raw_phase[4];
 #define AMB_PHASE     (mode == PPG_MODE_SPO2 ? 0 : 3)
 #define AMB_IDAC_REG  (mode == PPG_MODE_SPO2 ? 0x2c : 0x2f)
 
-static void read_phases(void)
+static bool read_phases(void)
 {
     uint8_t b[12];
-    if (hx3918_read_regs(0x02, b, 12)) {
-        for (int i = 0; i < 4; i++) {
-            raw_phase[i] = b[3 * i] | (b[3 * i + 1] << 8) | ((int32_t)b[3 * i + 2] << 16);
-        }
+    if (!hx3918_read_regs(0x02, b, 12)) {
+        return false;
     }
+    for (int i = 0; i < 4; i++) {
+        raw_phase[i] = b[3 * i] | (b[3 * i + 1] << 8) | ((int32_t)b[3 * i + 2] << 16);
+    }
+    return true;
 }
 
 static void agc_apply(void)
@@ -521,6 +523,29 @@ static void leak_step(void)
         spo2_leak[i] = light > 0 ? (uint16_t)(light / 16 / spo2_ch[i].current) : 0;
     }
     leak_polls = 0;
+}
+
+// ---- Room light ----
+
+bool ppg_light_begin(void)
+{
+    // Heart-rate setup; its gain control only runs in ppg_read(), not called meanwhile
+    if (!ppg_start()) {
+        return false;
+    }
+    static const uint8_t setup[][2] = {
+        {0x2b, 0x00}, {0x28, 0x00}, // no LED on phases 2 and 3
+        {0x2e, 0x00}, {0x2f, 0x00}, // offset DACs off
+        {0x1e, 255},  {0x1f, 8},    // pulses: 510 us, 16 us
+    };
+    return write_table(setup, sizeof(setup) / sizeof(setup[0]));
+}
+
+int32_t ppg_light_read(void)
+{
+    bool ok = read_phases();
+    ppg_stop();
+    return ok ? raw_phase[2] - raw_phase[3] : -1;
 }
 
 void ppg_stop(void)

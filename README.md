@@ -46,7 +46,7 @@ To build the firmware yourself or flash many rings from a computer, see [Firmwar
 
 ## Using the ring
 
-- **Display**: by default, a "fluid" that flows with the ring's tilt. Hold the touch sensor for 3 s to switch to the ring ID (the 3 hex digits of its name), hold again to turn the display off, again to go back to the fluid. Holding for 10 s resets the ring.
+- **Display**: by default, a "fluid" that flows with the ring's tilt. Hold the touch sensor for 3 s to switch to the ring ID (the 3 hex digits of its name), hold again to turn the display off, again to go back to the fluid. Holding for 10 s resets the ring, only if it isn't worn: its heart-rate sensor must see the room light (in a dark room, shine a phone's light on it). On a charger that's charging, it always resets.
 - **Indicators**: the red heart is lit while an app uses the heart-rate sensor, the green steps while an app streams the accelerometer.
 - **Charging**: dim red heart while charging, dim green once the battery is nearly full (also with the display off).
 - **Name**: each ring advertises as `LibRing_SR08_XXX`, XXX = the last 3 hex digits of its BLE address (e.g. `48:23:35:A2:01:57` → `LibRing_SR08_157`, shown by the "ring ID" display mode). Older firmware: `LibRing_XX`, XX = the last byte. SY01 rings: `LibRing_SY01_XXX`.

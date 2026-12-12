@@ -113,4 +113,19 @@ enum ppg_agc_state { PPG_AGC_OFF, PPG_AGC_START, PPG_AGC_CURRENT, PPG_AGC_OFFSET
 // Fills packet, returns its length (0 on an I2C error)
 uint8_t ppg_read(uint8_t packet[PPG_PACKET_MAX]);
 
+// ---- Room light (the 10 s button reset only resets a ring that isn't worn) ----
+// LEDs off: phase 2 with the longest pulse (510 us) minus phase 3 with a short one
+// (16 us), so that the ADC offset cancels. Measured 2026-12-11, room lights on: worn
+// ~600, worn while its button is pressed (the ring tilts) up to ~10k, held off the
+// finger 44k (D0) and 63k (57), on a desk 55k.
+#define PPG_LIGHT_SETTLE_MS 160   // 4 frames at 25 Hz after ppg_light_begin()
+#define PPG_LIGHT_ROOM      25000 // above: room light reaches the sensor (not worn)
+
+// Wakes the chip, LEDs off, the two pulses. Returns false if the chip doesn't answer.
+bool ppg_light_begin(void);
+
+// PPG_LIGHT_SETTLE_MS after ppg_light_begin(): the room light (-1: I2C error), then
+// puts the chip to sleep (ppg_stop())
+int32_t ppg_light_read(void);
+
 #endif // _HX3918_H_

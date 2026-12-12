@@ -147,7 +147,8 @@ static bool display_off_keeps_awake = false;
 static uint16_t g_ring_id = 0;
 
 #define LONG_PRESS_TIME  300 // 3 s (10 ms units): change the display mode
-#define RESET_PRESS_TIME 700 // 7 s more (10 s in total): reset the ring
+#define RESET_PRESS_TIME 700 // 7 s more (10 s in total): reset the ring, if not worn
+#define LIGHT_RECHECK_TIME 100 // 1 s: room light checked again while the button stays held
 
 // Display on, unless off by choice or paused (boot delay, firmware update)
 static bool display_wanted(void)
@@ -239,11 +240,14 @@ static void led_sense_end(void)
     }
 }
 
-// Button held RESET_PRESS_TIME after the long press: reset the ring
+static void light_check_start(void);
+
+// Button held RESET_PRESS_TIME after the long press: reset the ring, if it isn't worn
+// (light_check_start())
 static void button_reset_timer_cb(void)
 {
     button_hold_timer_hnd = EASY_TIMER_INVALID_TIMER;
-    platform_reset(RESET_NO_ERROR);
+    light_check_start();
 }
 
 // Button held LONG_PRESS_TIME: change the display mode (released before = no effect)
@@ -559,6 +563,72 @@ void user_ppg_streaming(bool enable) {
         arch_printf("PPG stop\r\n");
     }
 }
+
+// ---- Room light check (10 s button reset) ----
+// The 10 s button reset only resets a ring that isn't worn: its PPG sensor, LEDs off,
+// must see room light (ppg_light_begin(), PPG_LIGHT_ROOM). Worn, the finger keeps it
+// dark: no reset, and the light is checked again every second while the button stays
+// held (in a dark room, a phone's light does it). Reset at once while charging (P0_7
+// low: a cradle can keep the sensor dark), during a firmware update, or if the sensor
+// doesn't answer (it mustn't block the reset).
+static bool light_check_running;
+static bool light_restart_ppg; // PPG streaming stopped by the check: restart it after
+
+static void light_check_end(void)
+{
+    light_check_running = false;
+    arch_restore_sleep_mode();
+    if (light_restart_ppg) {
+        light_restart_ppg = false;
+        user_ppg_streaming(true);
+    }
+}
+
+// The button was released (or a firmware update starts) during a check: no reset
+static void light_check_stop(void)
+{
+    if (light_check_running) {
+        if (button_hold_timer_hnd != EASY_TIMER_INVALID_TIMER) {
+            app_easy_timer_cancel(button_hold_timer_hnd); // light_check_cb()
+            button_hold_timer_hnd = EASY_TIMER_INVALID_TIMER;
+        }
+        ppg_stop();
+        light_check_end();
+    }
+}
+
+static void light_check_cb(void)
+{
+    button_hold_timer_hnd = EASY_TIMER_INVALID_TIMER;
+    int32_t light = ppg_light_read();
+    light_check_end();
+    arch_printf("Room light: %d\r\n", (int)light);
+    if (light < 0 || light > PPG_LIGHT_ROOM) {
+        platform_reset(RESET_NO_ERROR);
+    }
+    button_hold_timer_hnd = app_easy_timer(LIGHT_RECHECK_TIME, button_reset_timer_cb);
+}
+
+static void light_check_start(void)
+{
+    bool charging = !GPIO_GetPinStatus(GPIO_PORT_0, GPIO_PIN_7);
+    if (charging || suota_active) {
+        platform_reset(RESET_NO_ERROR);
+    }
+    light_restart_ppg = ppg_streaming;
+    user_ppg_streaming(false); // the check uses the sensor: stops a client's setup too
+    arch_force_active_mode();  // keep the I2C peripheral powered
+    accel_init();              // I2C controller set up
+    light_check_running = true;
+    if (!ppg_light_begin()) {
+        ppg_stop();
+        light_check_end();
+        platform_reset(RESET_NO_ERROR);
+    }
+    // the button timer: a release cancels it (app_button_press_cb())
+    button_hold_timer_hnd = app_easy_timer(PPG_LIGHT_SETTLE_MS / 10, light_check_cb);
+}
+// ---- end room light check ----
 
 static uint16_t fluid_steps, fluid_calls;
 static uint32_t fluid_busy; // 625 us slots spent in refreshMenu() (fluid)
@@ -1364,13 +1434,14 @@ static void app_button_press_cb(void)
     //     app_easy_timer_cancel(button_hold_timer_hnd);
     // }
     // rising edge
-    // Pressed: long press after 3 s (display mode), reset after 10 s.
-    // Released: cancel whichever is pending. Taps do nothing.
+    // Pressed: long press after 3 s (display mode), reset after 10 s if not worn.
+    // Released: cancel whichever is pending (also a room light check). Taps do nothing.
     if (pin_val && button_hold_timer_hnd == EASY_TIMER_INVALID_TIMER) {
         button_hold_timer_hnd = app_easy_timer(LONG_PRESS_TIME, button_hold_timer_cb);
     } else if (!pin_val && button_hold_timer_hnd != EASY_TIMER_INVALID_TIMER) {
         app_easy_timer_cancel(button_hold_timer_hnd);
         button_hold_timer_hnd = EASY_TIMER_INVALID_TIMER;
+        light_check_stop();
     }
 }
 
@@ -1397,6 +1468,8 @@ void app_button_enable(void)
 void on_suotar_status_change(const uint8_t suotar_event)
 {
     if (suotar_event == SUOTAR_START) {
+        light_restart_ppg = false;
+        light_check_stop();        // before suota_active (ppg_stop() uses the I2C)
         user_ppg_streaming(false); // before suota_active (ppg_stop() uses the I2C)
         prox_enable(false);        // radio for the update only
         led_sense_end();           // LED pins and timer0 back to the display
@@ -1439,6 +1512,7 @@ void user_app_on_disconnect(struct gapc_disconnect_ind const *param)
     // everything the client started stops: streams, PPG sensor (even only configured),
     // LED overlays it set
     user_accel_streaming(false);
+    light_restart_ppg = false; // a running room light check doesn't restart it after
     user_ppg_streaming(false);
     memset(LED_overlay, 0, sizeof(LED_overlay));
     display_on_ticks = LED_ON_TICKS;
