@@ -88,6 +88,16 @@
             margin-top: 0;
             color: #2b6cb0;
             font-size: 1.5rem;
+            display: flex;
+            align-items: baseline;
+            gap: 0.4em;
+        }
+
+        /* icons from fallback fonts (Tibetan, hieroglyphs) have tall line metrics:
+           line-height 1 keeps every title at the same height */
+        .card h2 .icon {
+            flex: none;
+            line-height: 1;
         }
 
         .card p {
@@ -138,55 +148,54 @@
     <div class="container">
         <a href="./gesture-recognition/" class="card">
             <!-- <span class="badge">Vite + TS</span> -->
-            <h2>👋 Gesture Recognition</h2>
-            <p> Interactive demonstration of real-time gesture recognition using the LibRing device. Classifies
-                movements on the fly. </p>
+            <h2><span class="icon">👋</span>Motion Inference</h2>
+            <p> Interactive demonstration of real-time gesture recognition. Classifies movements on the fly. </p>
         </a>
 
         <a href="./sleep-recognition/" class="card">
             <!-- <span class="badge">Vite + TS</span> -->
-            <h2>✨ Sleep Recognition</h2>
+            <h2><span class="icon">✨</span>Sleep Recognition</h2>
             <p>Monitor and analyze movements and sleep stages. Demonstrates classification of resting states.</p>
         </a>
 
         <a href="./camera/" class="card">
             <!-- <span class="badge">Vanilla JS</span> -->
-            <h2>📸 Camera Controller</h2>
+            <h2><span class="icon">📸</span>Camera Controller</h2>
             <p> Use the ring to remotely control the camera. Snap pictures with the touch sensor on the ring. </p>
         </a>
 
         <a href="./music-app/" class="card">
-            <h2>🎵 Web MIDI Interface</h2>
+            <h2><span class="icon">🎵</span>Web MIDI Bridge</h2>
             <p>Control MIDI instruments with the ring's accelerometer, using X, Y, Z data to send CC for real time effect modulations.</p>
         </a>
 
         <a href="./modular-synth/" class="card">
-            <h2>🎛️ Modular Synth</h2>
+            <h2><span class="icon">🎛️</span>Modular Synth</h2>
             <p>A modular synthesizer in the browser, played by the ring: touch it to play a note, tilt your hand
                 to sweep the filter.</p>
         </a>
 
         <a href="./perlin/" class="card">
             <!-- <span class="badge">p5.js</span> -->
-            <h2>↝ Perlin Noise Visualizer</h2>
+            <h2><span class="icon">༄</span>Perlin Noise Viz</h2>
             <p> An interactive visualizer manipulating Perlin noise fields in real-time using accelerometer data from
-                the ring. </p>
+                the ring, as your hand moves. </p>
         </a>
 
         <a href="./ppg/" class="card">
-            <h2>♥ Biosignals Sensing</h2>
+            <h2><span class="icon">♥</span>Biosignals Sensing</h2>
             <p>Live heart rate, heart rate variability and experimental SpO2 from the ring's optical sensor,
                 with session trends. Needs recent firmware.</p>
         </a>
 
         <a href="./multi-ring/" class="card">
-            <h2>𓃊𓃊 Multi-ring experiments</h2>
-            <p>Several rings connected at once, and the signal strength (RSSI) of every ring around,
-                strongest first. Groundwork for measuring the distance between rings.</p>
+            <h2><span class="icon">𓃊𓃊</span>Multi-ring Tests</h2>
+            <p>Connect to several rings and get the signal strength (RSSI) to estimate the distances between
+                rings (and with the laptop or phone).</p>
         </a>
 
         <a href="./flasher/" class="card">
-            <h2>⚡ Firmware Updater</h2>
+            <h2><span class="icon">⚡</span>Firmware Updater</h2>
             <p>Update one ring or all of them to the latest LibRing release, over Bluetooth, from the
                 browser. Also turns stock rings into LibRing rings.</p>
         </a>
