@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ring Modular Synth – LibRing</title>
+    <script src="../shared/webble-notice.js"></script>
+    <script src="../shared/last-ring.js"></script>
+    <!-- Modular Synth JS 1.0.1 (MIT, Craig Johnson): github.com/craigdanj/Modular-Synth-JS -->
+    <script src="lib/modular-synth.js"></script>
+    <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+    <header>
+        <div class="title">
+            <a href="../" class="back">← LibRing demos</a>
+            <h1>🎛️ Ring Modular Synth</h1>
+            <p>Touch the ring to play a note, tilt your hand to shape the sound. Presets: Blade Runner, Terminator, dubstep.</p>
+        </div>
+        <div class="actions">
+            <span id="ring-status" class="pill">Ring: not connected</span>
+            <span id="audio-status" class="pill">Audio: off</span>
+            <button id="connect" class="primary">Connect Ring</button>
+            <button id="audio">Enable audio</button>
+            <button id="panic" title="Stop the note and mute the output">Panic</button>
+        </div>
+    </header>
+
+    <div id="message" role="status"></div>
+
+    <main>
+        <section class="row">
+            <article class="panel ring-panel">
+                <div class="panel-head">
+                    <h2><span id="led" class="led" title="Lit while data arrives"></span>Ring</h2>
+                    <span id="ring-name" class="muted"></span>
+                </div>
+                <div class="meters">
+                    <div class="meter-row"><span class="axis x">X</span><div class="meter"><div id="bar-x" class="bar x"></div></div><output id="val-x">–</output></div>
+                    <div class="meter-row"><span class="axis y">Y</span><div class="meter"><div id="bar-y" class="bar y"></div></div><output id="val-y">–</output></div>
+                    <div class="meter-row"><span class="axis z">Z</span><div class="meter"><div id="bar-z" class="bar z"></div></div><output id="val-z">–</output></div>
+                    <div class="meter-row"><span class="axis">Touch</span><span id="touch-led" class="led big"></span><output id="val-touch">–</output></div>
+                </div>
+                <canvas id="tilt-scope" aria-label="Tilt scope: X yellow, Y blue, Z purple"></canvas>
+                <p class="hint">Scope: <b class="x">X</b>, <b class="y">Y</b> and <b class="z">Z</b>, ±1.5 g, last 10 s.</p>
+            </article>
+
+            <article class="panel cables-panel">
+                <div class="panel-head">
+                    <h2>Preset</h2>
+                    <div class="tools">
+                        <select id="preset" aria-label="Preset"></select>
+                        <button id="load" title="Reload this preset (undoes your changes)">Reset</button>
+                        <button id="export" title="Download the patch, the cables and the touch settings">Export</button>
+                        <button id="import" title="Load a file made with Export">Import</button>
+                        <input id="file" type="file" accept=".json,application/json" hidden />
+                    </div>
+                </div>
+                <table>
+                    <thead><tr><th>Ring</th><th>Goes to</th><th>at −1 g</th><th>at +1 g</th></tr></thead>
+                    <tbody id="cable-rows"></tbody>
+                </table>
+                <div class="touch-row">
+                    <label for="touch-mode"><b>Touch</b></label>
+                    <select id="touch-mode">
+                        <option value="note">plays a note</option>
+                        <option value="step">plays the next note of a melody</option>
+                        <option value="loop">plays a loop</option>
+                        <option value="none">does nothing</option>
+                    </select>
+                    <label for="touch-note" id="touch-note-label">note</label>
+                    <select id="touch-note"></select>
+                    <input id="touch-steps" type="text" spellcheck="false" />
+                    <label for="touch-bpm" id="touch-bpm-label">BPM</label>
+                    <input id="touch-bpm" type="number" min="30" max="300" step="1" />
+                    <label class="check"><input id="touch-toggle" type="checkbox" /> toggle: press = on, press again = off</label>
+                </div>
+                <p class="hint">Tilt left / right moves X, forward / back moves Y (gravity: ±1 g when the hand is on its side).
+                    A value is reached at ±1 g; swap the two numbers to invert a cable.</p>
+            </article>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2>Rack</h2>
+                <span id="flow" class="muted"></span>
+            </div>
+            <div id="modules"></div>
+        </section>
+
+        <section class="row bottom-row">
+            <div id="out-slot"></div>
+            <article class="panel out-panel">
+                <div class="panel-head">
+                    <h2>Output</h2>
+                    <span class="muted"><span id="latency"></span><span id="peak"></span></span>
+                </div>
+                <canvas id="out-scope" aria-label="Output waveform"></canvas>
+            </article>
+            <article class="panel pad-panel">
+                <div class="panel-head"><h2>No ring?</h2></div>
+                <button id="pad" class="pad">Hold to play<br><small>(or the space bar)</small></button>
+            </article>
+        </section>
+    </main>
+
+    <footer>
+        Blade Runner (Vangelis) and Terminator (Brad Fiedel) style presets, and the <a href="https://github.com/d0nd3r3k/LibRingVCV">RingCV</a> example patch for VCV Rack as a dubstep wobble bass,
+        built with <a href="https://github.com/craigdanj/Modular-Synth-JS">Modular Synth JS</a> (MIT).
+        Your patch is saved in this browser.
+    </footer>
+
+    <script type="module" src="app.js"></script>
+</body>
+
+</html>

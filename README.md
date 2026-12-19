@@ -20,6 +20,7 @@ With this firmware, the ring streams its sensors over Bluetooth Low Energy (BLE)
 | Sleep Recognition | Classifies movement and resting states |
 | Camera Controller | Takes pictures with the webcam when the ring is touched |
 | Web MIDI Interface | Sends the accelerometer X/Y/Z as MIDI control changes, and the touch as a note (or CC) |
+| Modular Synth | A modular synthesizer played by the ring: touch for a note, tilt to sweep the filter |
 | Perlin Noise Visualizer | Drives a Perlin noise field with the ring's tilt |
 | Heart Rate, HRV & SpO2 (experimental) | Pulse waveform, heart rate computed on the ring, heart rate variability, session trends, an uncalibrated SpO2 estimate, and the ring's temperature |
 | Webcam Pulse (experimental) | Heart rate from the laptop webcam, as an independent check of the ring (no ring needed) |
@@ -56,9 +57,10 @@ To build the firmware yourself or flash many rings from a computer, see [Firmwar
 
 The apps are in `shared/apps/`. Web Bluetooth needs Chrome or Edge (desktop or Android) and a secure origin (`https://` or `localhost`).
 
-- Plain HTML apps (`ppg`, `rppg`, `camera`, `perlin`, `homepage`): serve the `shared/apps/` folder, e.g. `cd apps && python3 -m http.server 8000`, then open http://localhost:8000/ppg/.
+- Plain HTML apps (`ppg`, `rppg`, `camera`, `perlin`, `modular-synth`, `homepage`): serve the `shared/apps/` folder, e.g. `cd shared/apps && python3 -m http.server 8000`, then open http://localhost:8000/ppg/.
 - Vite apps (`gesture-recognition`, `music-app`, `sleep-recognition`): `npm install`, then `npm run dev` in the app's folder (it prints the URL, e.g. http://localhost:3000/LibRing/gesture-recognition/).
-- Shared code: `shared/apps/shared/plot.js` (the line charts of all the apps).
+- Shared code: `shared/apps/shared/plot.js` (the line charts of all the apps), `ring-ble.js` (ring accelerometer + touch for the plain HTML apps, same behavior as the Vite apps' `ble.ts`).
+- `modular-synth`: a modular synth played by the ring, with presets (Blade Runner, Terminator, and the RingCV example patch of [LibRingVCV](https://github.com/d0nd3r3k/LibRingVCV) for VCV Rack, as dubstep), built with [Modular Synth JS](https://github.com/craigdanj/Modular-Synth-JS) (MIT, vendored in `modular-synth/lib/`).
 
 The GitHub Pages site is built and deployed by `.github/workflows/deploy.yml` on each push to `main`.
 

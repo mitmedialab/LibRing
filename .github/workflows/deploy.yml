@@ -71,6 +71,7 @@ jobs:
                   mkdir -p deploy/gesture-recognition
                   mkdir -p deploy/sleep-recognition
                   mkdir -p deploy/music-app
+                  mkdir -p deploy/modular-synth
                   mkdir -p deploy/perlin
                   mkdir -p deploy/camera
                   mkdir -p deploy/ppg
@@ -85,6 +86,7 @@ jobs:
                   cp -r shared/apps/gesture-recognition/dist/* deploy/gesture-recognition/
                   cp -r shared/apps/sleep-recognition/dist/* deploy/sleep-recognition/
                   cp -r shared/apps/music-app/dist/* deploy/music-app/
+                  cp -r shared/apps/modular-synth/* deploy/modular-synth/
                   cp -r shared/apps/perlin/* deploy/perlin/
                   cp -r shared/apps/camera/* deploy/camera/
                   cp -r shared/apps/ppg/* deploy/ppg/
